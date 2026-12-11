@@ -1,7 +1,0 @@
-{
-  "mcpServers": {
-    "wix": {
-      "url": "https://mcp.wix.com/mcp"
-    }
-  }
-}

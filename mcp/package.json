@@ -7,6 +7,25 @@
   "bin": {
     "wix-studio-mcp": "server.js"
   },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "wix",
+    "wix-studio",
+    "cdp",
+    "playwright",
+    "ai-agent",
+    "web-automation"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dae2321/WIX-Studio-MCP.git"
+  },
+  "bugs": {
+    "url": "https://github.com/dae2321/WIX-Studio-MCP/issues"
+  },
+  "homepage": "https://github.com/dae2321/WIX-Studio-MCP#readme",
   "scripts": {
     "start": "node server.js",
     "login": "node oauth-login.mjs",

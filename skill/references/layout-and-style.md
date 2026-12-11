@@ -32,23 +32,23 @@ ds.responsiveLayout.update(ref, data) // 写回
 
 ## 典型故障：负 margin-bottom + alignSelf end
 
-本站首页 `30 Years` 区块曾出现标题压住段落和按钮：
+实际遇到过的一个案例：某区块标题压住段落和按钮。
 
-- 标题 `comp-mx5vsvxp`：`itemLayout.margins.bottom = -327.97spx`，`alignSelf = end`
-- 父容器行高 117px，标题实际高 251px → 标题下沉 385px，覆盖下方段落与按钮
+- 标题组件：`itemLayout.margins.bottom = -<N>spx`，`alignSelf = end`
+- 父容器行高 <H1>，标题实际高 <H2> → 标题下沉到下方段落与按钮之上
 
 诊断数据（修复前）：
 
 ```
-overlap: comp-mx5vsvxp <> comp-mx5vsvxt  (516x115)
-overlap: comp-mx5vsvxp <> comp-mx5vsvxy  (516x136)
-negativeMargins: comp-mx5vsvxp margin-bottom=-385.008px align=end
+overlap: <titleId> <> <paraId>   (<W>x<H>)
+overlap: <titleId> <> <buttonId> (<W>x<H>)
+negativeMargins: <titleId> margin-bottom=-<N>px align=end
 ```
 
 修复：
 
 ```js
-const ref = { id: 'comp-mx5vsvxp', type: 'DESKTOP' };
+const ref = { id: '<titleId>', type: 'DESKTOP' };
 const layout = ds.responsiveLayout.get(ref);
 layout.itemLayout.alignSelf = 'start';
 layout.itemLayout.margins.bottom = { type: 'spx', value: 0 };
@@ -56,7 +56,7 @@ ds.responsiveLayout.update(ref, layout);
 await ds.waitForChangesAppliedAsync();
 ```
 
-修复后：标题、段落、按钮间距 47px，重叠数为 0，区块由 458px 自动增高到 637px。
+修复后：标题、段落、按钮恢复正常间距，重叠数归零，区块高度由内容自动撑开。
 
 ## 对应的 MCP 工具（wix-studio）
 

@@ -177,12 +177,24 @@ await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, cli
 - 堆叠容器用 `type: 'StackContainerLayout'` + `direction: 'column'|'row'`，
   子项用 `StackItemLayout` 的 `order` 控制顺序，`margins` 控制间距。
 
-## 9. 首页数值基线（画布 1485）
+## 9. 数值基线的量取方法（示例值）
 
-- 内容左边界 `x=142`（五个内容区块 `contentMaxWidth = 1200`）
-- 区块高度：Banner 495 / 描述板块 235 / 30 Years 472 / Online Security 780 / Products 669 / Why 614
-- Banner：背景图 5906×1969（3:1），容器 1485×495 正好满铺；加高会横向裁切并切掉图内烘焙文字
-- WHY 左卡片：600×598，内边距 30，标题 `x=142`，按钮 173×42
+下面是一组**示意值**，用来说明怎么记录基线，不是你站点上的真实数据。第一次体检时用自己的读数替换。
+
+画布 1485 下的记录格式：
+
+```
+内容左边界      x = <N>            （由 containerLayout.contentMaxWidth 决定）
+各区块高度      <区块名> <N> / <区块名> <N> / ...
+Banner 容器     <宽>×<高>          （背景图按容器比例裁切，加高会切掉烘焙在图里的文字）
+卡片内边距      padding = <N>
+```
+
+要点：
+
+- 高度会随画布宽度变化（spx 缩放），跨会话对账前先把画布归一到同一宽度
+- `contentMaxWidth` 相同的区块左边界应当一致，不一致说明容器嵌套层级不同
+- 背景图与容器比例不匹配时会横向裁切，调整容器高度前先确认图内是否有烘焙文字
 
 ## 10. 工具选择速查
 

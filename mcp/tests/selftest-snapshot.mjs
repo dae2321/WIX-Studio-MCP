@@ -3,9 +3,10 @@
 import { chromium } from "playwright-core";
 
 const CDP = process.env.WIX_CDP_URL || "http://127.0.0.1:9222";
-const TARGET = process.env.WIX_TEST_COMPONENT || "comp-mx5vsvx4";
-// 文本组件才有带 metaData.sig 的 ComponentStyle（Section 的 style 没有 sig）
-const TEXT_TARGET = process.env.WIX_TEST_TEXT || "comp-mx5vsvxp";
+// 目标组件可通过环境变量指定；不指定时自动发现：
+//   layout 用第一个 Section，style 用第一个 WRichText（只有文本组件带 metaData.sig）
+const TARGET = process.env.WIX_TEST_COMPONENT || "";
+const TEXT_TARGET = process.env.WIX_TEST_TEXT || "";
 
 const browser = await chromium.connectOverCDP(CDP, { timeout: 15000 });
 let page = null;
@@ -49,9 +50,62 @@ const t = (name, cond, extra) => {
   else { fail++; console.log("  FAIL " + name + (extra ? "  " + extra : "")); }
 };
 
+// 未显式指定目标时自动发现，避免把某个站点的组件 id 写死在仓库里。
+// 选可见且高度 > 0 的区块，否则布局往返测不出高度变化。
+const auto = await run(`
+  const pageRef = ds.pages.getReference(ds.pages.getCurrentPageId());
+  const kids = ds.components.getChildren(pageRef) || [];
+  let sectionId = null, textId = null;
+  const pickText = (r) => {
+    let cs = [];
+    try { cs = ds.components.getChildren(r) || []; } catch (e) { return; }
+    for (const k of cs) {
+      if (textId) return;
+      let ty = '';
+      try { ty = ds.components.getType(k); } catch (e) { }
+      if (/RichText|Text/i.test(ty)) {
+        try {
+          const st = ds.components.style.get(k);
+          if (st && st.metaData && typeof st.metaData.sig === 'string') { textId = k.id; return; }
+        } catch (e) { }
+      }
+      pickText(k);
+    }
+  };
+  for (const k of kids) {
+    let ty = '';
+    try { ty = ds.components.getType(k); } catch (e) { }
+    if (!/Section/i.test(ty)) continue;
+    if (!sectionId) {
+      let hidden = false;
+      try {
+        const rl = ds.components.responsiveLayout.get(k);
+        hidden = !!(rl.componentLayout && rl.componentLayout.hidden);
+      } catch (e) { }
+      const el = document.getElementById(k.id);
+      const h = el ? Math.round(el.getBoundingClientRect().height) : 0;
+      if (!hidden && h > 50) sectionId = k.id;
+    }
+  }
+  // 文本组件从选中的区块里找，找不到就全页找
+  if (sectionId) {
+    const sec = kids.find(x => x.id === sectionId);
+    if (sec) pickText(sec);
+  }
+  if (!textId) { for (const k of kids) { if (!textId) pickText(k); } }
+  return { sectionId, textId };
+`);
+const SECTION = TARGET || auto.sectionId;
+const TEXT = TEXT_TARGET || auto.textId;
+if (!SECTION || !TEXT) {
+  console.error("无法自动发现测试目标（Section=" + SECTION + ", Text=" + TEXT + "）。请设置 WIX_TEST_COMPONENT / WIX_TEST_TEXT。");
+  process.exit(1);
+}
+console.log("targets: section=" + SECTION + "  text=" + TEXT);
+
 console.log("\n[1] style 往返");
 const styleRes = await run(`
-  const ref = await __findRef(${JSON.stringify(TARGET)});
+  const ref = await __findRef(${JSON.stringify(SECTION)});
   if (!ref) throw new Error('组件不存在');
   const snap = JSON.parse(JSON.stringify(ds.components.style.get(ref)));
   const snapStr = JSON.stringify(snap);
@@ -65,47 +119,54 @@ const styleRes = await run(`
   await ds.components.style.update(ref, snap);
   await ds.waitForChangesAppliedAsync();
   await sleep(700);
-  const restored = JSON.stringify(ds.components.style.get(ref));
-  return { brokenVal, identical: restored === snapStr, len: snapStr.length, canUndo: ds.history.canUndo() };
+  const after = ds.components.style.get(ref);
+  // metaData.sig 每次写入都会重算，不能直接比原始 JSON
+  const norm = (v) => { const c = JSON.parse(JSON.stringify(v)); if (c.metaData) delete c.metaData.sig; return JSON.stringify(c); };
+  return { brokenVal, identical: norm(after) === norm(snap), sigChanged: after.metaData && snap.metaData && after.metaData.sig !== snap.metaData.sig, len: snapStr.length, canUndo: ds.history.canUndo() };
 `);
 t("改坏后值变了", styleRes.brokenVal === "0.33", "alpha-bg=" + styleRes.brokenVal);
-t("还原后逐字节一致", styleRes.identical, "len=" + styleRes.len);
+t("还原后内容一致", styleRes.identical, "len=" + styleRes.len + (styleRes.sigChanged ? "  (sig 已重算，符合预期)" : ""));
 t("确认不可撤销", styleRes.canUndo === false, "canUndo=" + styleRes.canUndo);
 
 console.log("\n[2] layout 往返");
 const layoutRes = await run(`
-  const ref = await __findRef(${JSON.stringify(TARGET)});
+  const ref = await __findRef(${JSON.stringify(SECTION)});
   const snap = JSON.parse(JSON.stringify(ds.responsiveLayout.get(ref)));
   const snapStr = JSON.stringify(snap);
   const el = document.getElementById(ref.id);
   const h0 = Math.round(el.getBoundingClientRect().height);
+  const m0 = JSON.stringify(snap.itemLayout && snap.itemLayout.margins && snap.itemLayout.margins.top);
   const broken = JSON.parse(snapStr);
   broken.itemLayout = broken.itemLayout || {};
   broken.itemLayout.margins = broken.itemLayout.margins || {};
+  // 只改 marginTop：auto 高度的区块写死 height 不一定改变渲染高度，
+  // 而 margin 一定会影响布局，用它验证往返更可靠
   broken.itemLayout.margins.top = { type: 'spx', value: 40 };
-  broken.componentLayout.height = { type: 'px', value: 200 };
   ds.responsiveLayout.update(ref, broken);
   await ds.waitForChangesAppliedAsync();
   await sleep(800);
+  const m1 = JSON.stringify(ds.responsiveLayout.get(ref).itemLayout.margins.top);
   const h1 = Math.round(el.getBoundingClientRect().height);
   await ds.responsiveLayout.update(ref, snap);
   await ds.waitForChangesAppliedAsync();
   await sleep(1200);
+  const m2 = JSON.stringify(ds.responsiveLayout.get(ref).itemLayout.margins.top);
   const h2 = Math.round(el.getBoundingClientRect().height);
   const restored = JSON.stringify(ds.responsiveLayout.get(ref));
-  return { h0, h1, h2, identical: restored === snapStr, canUndo: ds.history.canUndo() };
+  return { h0, h1, h2, m0, m1, m2, identical: restored === snapStr, canUndo: ds.history.canUndo() };
 `);
-t("改坏后高度变化", layoutRes.h1 !== layoutRes.h0, layoutRes.h0 + " -> " + layoutRes.h1);
-t("还原后高度复原", layoutRes.h2 === layoutRes.h0, layoutRes.h1 + " -> " + layoutRes.h2);
+t("改坏后 marginTop 变了", layoutRes.m1 !== layoutRes.m0, layoutRes.m0 + " -> " + layoutRes.m1);
+t("还原后 marginTop 复原", layoutRes.m2 === layoutRes.m0, layoutRes.m1 + " -> " + layoutRes.m2);
+t("还原后高度复原", layoutRes.h2 === layoutRes.h0, layoutRes.h0 + " -> " + layoutRes.h1 + " -> " + layoutRes.h2);
 t("还原后 JSON 一致", layoutRes.identical);
 t("确认不可撤销", layoutRes.canUndo === false, "canUndo=" + layoutRes.canUndo);
 
 console.log("\n[3] 兼容旧快照格式（{layout} 单键）");
 const compatRes = await run(`
-  const ref = await __findRef(${JSON.stringify(TARGET)});
+  const ref = await __findRef(${JSON.stringify(SECTION)});
   const cur = ds.responsiveLayout.get(ref);
   // 模拟旧格式：items[id] = { found, type, layout }
-  const oldItems = { ${JSON.stringify(TARGET)}: { found: true, layout: cur } };
+  const oldItems = { ${JSON.stringify(SECTION)}: { found: true, layout: cur } };
   const vals = {};
   // 复刻 server.js 的兼容分支
   for (const id of Object.keys(oldItems)) {
@@ -114,7 +175,7 @@ const compatRes = await run(`
     if (it.layout !== undefined && v.layout === undefined) v.layout = it.layout;
     vals[id] = v;
   }
-  return { hasLayout: !!vals[${JSON.stringify(TARGET)}].layout };
+  return { hasLayout: !!vals[${JSON.stringify(SECTION)}].layout };
 `);
 t("旧格式 {layout} 能被识别", compatRes.hasLayout);
 
@@ -143,7 +204,7 @@ const NORMALIZE_SRC = `
 
 console.log("\n[4] match 判定要忽略 metaData.sig");
 const sigRes = await run(`
-  const ref = await __findRef(${JSON.stringify(TEXT_TARGET)});
+  const ref = await __findRef(${JSON.stringify(TEXT)});
   const cur = ds.components.style.get(ref);
   if (!cur.metaData) throw new Error('该组件样式没有 metaData，换一个文本组件');
   ${NORMALIZE_SRC}
@@ -166,18 +227,14 @@ t("真改动仍能检出", sigRes.detectsReal === true);
 // JSON.stringify 结果不相等，但内容其实一样
 console.log("\n[4.1] match 判定要忽略键顺序");
 const keyOrderRes = await run(`
-  const ref = await __findRef(${JSON.stringify(TEXT_TARGET)});
+  const ref = await __findRef(${JSON.stringify(TEXT)});
   const cur = ds.components.style.get(ref);
   ${NORMALIZE_SRC}
-  // 模拟磁盘往返：重排 metaData 的键
+  // 模拟磁盘往返：把 metaData 的键顺序完全反转
   const reordered = JSON.parse(JSON.stringify(cur));
-  reordered.metaData = {
-    isPreset: reordered.metaData.isPreset,
-    schemaVersion: reordered.metaData.schemaVersion,
-    isHidden: reordered.metaData.isHidden,
-    sig: reordered.metaData.sig,
-    pageId: reordered.metaData.pageId
-  };
+  const meta = {};
+  for (const k of Object.keys(cur.metaData).reverse()) meta[k] = cur.metaData[k];
+  reordered.metaData = meta;
   const realDiff = JSON.parse(JSON.stringify(cur));
   realDiff.style.properties.fontSize = '20px';
   return {
@@ -195,7 +252,7 @@ t("真改动仍能检出", keyOrderRes.detectsReal === true);
 // 模拟"还原后 sig 变了"的完整场景
 console.log("\n[5] 还原后 sig 变化不应误报");
 const roundTrip = await run(`
-  const ref = await __findRef(${JSON.stringify(TEXT_TARGET)});
+  const ref = await __findRef(${JSON.stringify(TEXT)});
   const snap = JSON.parse(JSON.stringify(ds.components.style.get(ref)));
   if (!snap.metaData) throw new Error('该组件样式没有 metaData');
   ${NORMALIZE_SRC}
@@ -213,10 +270,12 @@ const roundTrip = await run(`
     normMatch: normalize(after) === normalize(snap),
     sigBefore: snap.metaData.sig,
     sigAfter: after.metaData.sig,
+    fontSizeBefore: snap.style.properties.fontSize,
     fontSize: after.style.properties.fontSize
   };
 `);
-t("字号已复原", roundTrip.fontSize === "33px", "fontSize=" + roundTrip.fontSize);
+t("字号已复原", roundTrip.fontSize === roundTrip.fontSizeBefore,
+  roundTrip.fontSizeBefore + " -> 20px -> " + roundTrip.fontSize);
 console.log("       sig: " + roundTrip.sigBefore + " -> " + roundTrip.sigAfter);
 t("原逻辑误报 match:false", roundTrip.rawMatch === false);
 t("normalize 后 match:true", roundTrip.normMatch === true);
