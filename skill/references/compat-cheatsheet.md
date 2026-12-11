@@ -221,7 +221,57 @@ ds.components.layout.update(ptr, layout);
 - 包装工具：`wix_get_breakpoint_layout` 读全部断点，`wix_update_breakpoint_layout`
   按断点写（`rowsAuto` / `minHeightPx` / `heightAuto` / `alignSelf`）。
 
-### 8.2 手机端「大片空白」的根因模式
+### 8.3 断点级 style 能写，断点级 design 不能写（不对称）
+
+这是同一站点上的对照实验结论，两类数据行为完全相反：
+
+| 通道 | 断点级写入 | DOM 是否响应 | 结论 |
+|---|---|---|---|
+| `components.layout` | 可写 | 是 | 手机端行高/尺寸靠它修 |
+| `components.style` | 可写 | **是** | 手机端字号/对齐靠它修 |
+| `components.design` | 写得进去 | **否** | 背景图裁切无法按断点改 |
+
+`components.design.update(变体指针, design)` 写完后回读是生效的，但
+`object-fit`、`background-color`、`colorOverlay` 全部不动 DOM。已用 `background.color`
+设成纯红做探针验证，`getComputedStyle` 依旧是原值。
+
+**因此手机端首图/背景图的裁切方式只能全局改**（改桌面 ref），会同时影响桌面。
+
+### 8.4 背景图在手机上「只露中间一截」的原因
+
+Wix 按**容器宽高比**向图片服务请求裁切图，URL 形如：
+
+```
+/v1/fill/w_608,h_632,al_c,q_90/xxx.png     ← 1:1，横图被裁掉两侧
+```
+
+- 原图 2172×724（3:1 横图）放进 405×421（竖容器），`fill` 只能取中间一段，
+  于是「只看到躯干」，左侧放文字用的空白墙面也没了。
+- 页面高位区块的容器高度是 `maxContent`（内容撑开），**改不动**，
+  所以无法把容器压扁来迁就横图。
+- `fittingType: 'fit'` 会让请求变成 `w_608,h_203`（完整横图），
+  但 421px 高的容器里只占中间 203px，上下各约 110px 黑边，观感更差。
+- 实测最优解：`fill` + `alignType: 'right'`（把裁切焦点移到人物/产品一侧）+ 提升
+  `mediaRef.opacity`（0.45 → 0.78）。文字可读性靠 `global.css` 加 `text-shadow` 补。
+
+### 8.5 改字号没反应的元凶：data.text 里的内联 clamp
+
+富文本组件的字号常常写在 `data.text` 的 HTML 内联样式里：
+
+```
+<span style="font-size:clamp(27px,3.55vw,48px) !important">
+```
+
+- `clamp(min, Nvw, max)` 在**手机画布（405px）**下，`Nvw` 算出来只有十几 px，
+  被 `min` 抬起，于是手机端实际等于 `min` 值——看起来「手机字号特别大」。
+- 这个内联样式带 `!important`，会压过 `components.style` 里的断点字号设置。
+  必须先改 `data.text`，只改 style 是无效的。
+- 推荐把 clamp 写成「桌面大、手机小」：`clamp(24px, 4.2vw, 48px)`
+  （1440 → 48px，405 → 24px）。改完要回桌面断点确认原值没变。
+
+用 `wix_get_breakpoint_style` 可以直接看出有没有这个内联 clamp 挡着。
+
+### 8.6 手机端「大片空白」的根因模式
 
 区块比内容高出一大截、且空白总在底部：**容器行的 min 被写成了固定 px**，
 例如 `rows: [{min:{type:'px',value:889}}]` + `componentLayout.minHeight: 985px`。
@@ -266,6 +316,8 @@ Banner 容器     <宽>×<高>          （背景图按容器比例裁切，加�
 | 切换断点 | `wix_set_breakpoint` |
 | 读手机/平板断点布局 | `wix_get_breakpoint_layout` |
 | 修手机端固定行高/空白 | `wix_update_breakpoint_layout`（`rowsAuto:true` + `minHeightPx:0`） |
+| 读手机/平板断点字号 | `wix_get_breakpoint_style` |
+| 改手机端字号/对齐 | `wix_update_breakpoint_style`（`fontSize` / `textAlign`） |
 | 布局或样式改错要回滚 | `wix_layout_restore`（先 `{}` 列快照，再 `dryRun` 试算） |
 | 发布后继续操作 | `wix_reopen_editor` |
 | 兜底 | `wix_eval`（直接跑 documentServices） |

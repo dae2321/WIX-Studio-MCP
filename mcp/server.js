@@ -346,7 +346,7 @@ server.tool("wix_list_pages", "列出全部页面：id、标题、slug、是否�
 server.tool(
   "wix_get_page",
   "读取单个页面的完整设置（标题、slug、SEO、隐藏、索引）。",
-  { pageId: z.string().describe("页面 id，例如 c1dmp") },
+  { pageId: z.string().describe("页面 id，例如 page-xxxx") },
   async ({ pageId }) => {
     try {
       const data = await dsEval(`
@@ -945,7 +945,7 @@ server.tool(
     componentId: z.string(),
     color: z.string().optional(),
     alpha: z.number().min(0).max(1).optional().describe("背景透明度，默认 1"),
-    imageUri: z.string().optional().describe("媒体 uri，如 218c71_xxx~mv2.png"),
+    imageUri: z.string().optional().describe("媒体 uri，如 media_xxxx~mv2.png"),
     imageAlt: z.string().optional(),
     imageWidth: z.number().optional(),
     imageHeight: z.number().optional(),
@@ -1417,6 +1417,144 @@ server.tool(
   }
 );
 
+// ---- 断点级样式（手机/平板）-----------------------------------------------
+// 实测结论（2026-12-11，同一站点对照验证）：
+//   style 通道在断点层级「可写且立即生效」——components.style.update(变体指针, style)
+//   改 fontSize / textAlign 后 DOM 立刻变化，且不影响桌面。
+//   但 design 通道相反：components.design.update(变体指针, design) 数据写得进去，
+//   DOM 完全不响应（连 background.color 都不生效）。背景图相关改动只能走桌面 ref，
+//   会同时影响所有断点。这个不对称是本工具存在的原因。
+server.tool(
+  "wix_update_breakpoint_style",
+  "按断点改文字样式（手机/平板独立生效，不影响桌面）。改字号、颜色、对齐、字重、行高。\n注意：背景图/填充方式（design）不支持断点级修改，改了不生效，只能走 wix_set_section_background 全局改。",
+  {
+    componentId: z.string(),
+    variantId: z.string().optional(),
+    fontSize: z.string().optional().describe("如 24px"),
+    color: z.string().optional(),
+    textAlign: z.enum(["left", "center", "right", "justify"]).optional(),
+    fontWeight: z.string().optional(),
+    lineHeight: z.string().optional().describe("如 1.4em"),
+    letterSpacing: z.string().optional()
+  },
+  async ({ componentId, variantId, fontSize, color, textAlign, fontWeight, lineHeight, letterSpacing }) => {
+    try {
+      const backupFile = await snapshotState([componentId], ["style"], "breakpointStyle");
+      const res = await dsEval(`
+        const ref = await __ref(${JSON.stringify(componentId)});
+        const pageId = ref.pageId || __curPage();
+        const wantVariant = ${JSON.stringify(variantId || "")};
+        const patch = {
+          fontSize: ${JSON.stringify(fontSize || "")},
+          color: ${JSON.stringify(color || "")},
+          textAlign: ${JSON.stringify(textAlign || "")},
+          fontWeight: ${JSON.stringify(fontWeight || "")},
+          lineHeight: ${JSON.stringify(lineHeight || "")},
+          letterSpacing: ${JSON.stringify(letterSpacing || "")}
+        };
+
+        let ser = null;
+        try { ser = ds.components.serialize(ref); } catch (e) { }
+        const referred = (ser && ser.referredVariants) || {};
+        let affecting = {};
+        try { affecting = ds.components.variants.getAllAffectingVariantsGroupedByVariantType(ref) || {}; } catch (e) { }
+        const ids = [];
+        const seen = {};
+        for (const k of Object.keys(affecting)) for (const v of (affecting[k] || [])) { if (v && v.id && !seen[v.id]) { seen[v.id] = 1; ids.push(v.id); } }
+        for (const k of Object.keys(referred)) { if (!seen[k]) { seen[k] = 1; ids.push(k); } }
+        const targets = wantVariant ? ids.filter(x => x === wantVariant) : ids;
+        if (wantVariant && !targets.length) return { error: '断点不存在: ' + wantVariant, available: ids };
+
+        const results = [];
+        for (const vid of targets) {
+          const ptr = ds.components.variants.getPointer(ref, { id: vid, type: 'variants', pageId });
+          const snap = ds.components.style.get(ptr);
+          if (!snap) { results.push({ variantId: vid, error: '读不到该断点样式' }); continue; }
+          const next = JSON.parse(JSON.stringify(snap));
+          next.style = next.style || {};
+          next.style.properties = next.style.properties || {};
+          for (const key of Object.keys(patch)) {
+            if (patch[key] !== '') next.style.properties[key] = patch[key];
+          }
+          try { ds.responsiveLayout.unpin(ptr); } catch (e) { }
+          try { ds.components.style.update(ptr, next); } catch (e) { }
+          const after = ds.components.style.get(ptr);
+          results.push({
+            variantId: vid,
+            before: { fontSize: snap.style.properties.fontSize, textAlign: snap.style.properties.textAlign },
+            after: after ? { fontSize: after.style.properties.fontSize, textAlign: after.style.properties.textAlign } : null
+          });
+        }
+        try { await ds.waitForChangesAppliedAsync(); } catch (e) { }
+        await sleep(700);
+        const el = document.getElementById(ref.id);
+        let dom = null;
+        if (el) {
+          const target = el.querySelector('.wixui-rich-text__text') || el;
+          const cs = getComputedStyle(target);
+          const b = el.getBoundingClientRect();
+          dom = { fontSize: cs.fontSize, textAlign: cs.textAlign, width: Math.round(b.width), height: Math.round(b.height) };
+        }
+        return { id: ref.id, canvasWidth: window.innerWidth, results, dom };`);
+      return ok({ ...res, backupFile });
+    } catch (e) { return fail(e); }
+  }
+);
+
+server.tool(
+  "wix_get_breakpoint_style",
+  "读取组件在手机/平板断点的独立文字样式，并与桌面值对照。排查「手机端字号不对」时先用它。",
+  { componentId: z.string() },
+  async ({ componentId }) => {
+    try {
+      const res = await dsEval(`
+        const ref = await __ref(${JSON.stringify(componentId)});
+        const pageId = ref.pageId || __curPage();
+        let ser = null;
+        try { ser = ds.components.serialize(ref); } catch (e) { }
+        const referred = (ser && ser.referredVariants) || {};
+        let affecting = {};
+        try { affecting = ds.components.variants.getAllAffectingVariantsGroupedByVariantType(ref) || {}; } catch (e) { }
+        const ids = [];
+        const seen = {};
+        for (const k of Object.keys(affecting)) for (const v of (affecting[k] || [])) { if (v && v.id && !seen[v.id]) { seen[v.id] = 1; ids.push(v.id); } }
+        for (const k of Object.keys(referred)) { if (!seen[k]) { seen[k] = 1; ids.push(k); } }
+
+        const pick = (s) => s && s.style ? {
+          fontSize: s.style.properties.fontSize,
+          color: s.style.properties.color,
+          textAlign: s.style.properties.textAlign,
+          fontWeight: s.style.properties.fontWeight,
+          lineHeight: s.style.properties.lineHeight,
+          letterSpacing: s.style.properties.letterSpacing
+        } : null;
+
+        const out = {};
+        for (const vid of ids) {
+          const ptr = ds.components.variants.getPointer(ref, { id: vid, type: 'variants', pageId });
+          const range = (referred[vid] && referred[vid].data) || null;
+          const label = range ? (range.min + '-' + range.max) : vid;
+          let s = null, err = null;
+          try { s = ds.components.style.get(ptr); } catch (e) { err = String(e && e.message || e); }
+          out[label] = { variantId: vid, canvasSize: range && range.canvasSize || null, style: pick(s), error: err };
+        }
+
+        const data = (() => { try { return ds.components.data.get(ref); } catch (e) { return null; } })();
+        // data.text 里的内联样式会压过 style 数据，这是「改了字号没反应」的常见原因
+        const inlineClamp = data && data.text ? (data.text.match(/font-size\\s*:\\s*clamp\\([^)]+\\)/i) || [])[0] || null : null;
+
+        return {
+          id: ref.id,
+          desktop: pick(ds.components.style.get(ref)),
+          breakpoints: out,
+          inlineFontSize: inlineClamp,
+          note: inlineClamp ? 'data.text 里有内联 clamp 字号，会覆盖断点样式设置' : null
+        };`);
+      return ok(res);
+    } catch (e) { return fail(e); }
+  }
+);
+
 server.tool(
   "wix_diagnose_layout",
   "诊断页面布局：找出真实重叠的文本组件、负外边距和溢出容器。",
@@ -1577,7 +1715,7 @@ server.tool(
 
 server.tool(
   "wix_read_code",
-  "读取代码文件全文（如 styles/global.css、public/pages/c1dmp.js）。",
+  "读取代码文件全文（如 styles/global.css、public/pages/page-xxxx.js）。",
   { path: z.string() },
   async ({ path }) => {
     try {
@@ -3018,7 +3156,7 @@ server.tool(
   "wix_code_apply",
   "对单个代码文件做局部替换（不整文件覆盖）：返回替换次数与前后 diff，并自动把改前内容备份到 .state/code-backups。改 Velo 代码优先用这个，而不是 wix_write_code。",
   {
-    path: z.string().describe("文件路径，如 pages/Home.c1dmp.js"),
+    path: z.string().describe("文件路径，如 pages/Home.page-xxxx.js"),
     find: z.string().describe("要查找的内容；isRegex=true 时按正则"),
     replace: z.string(),
     isRegex: z.boolean().optional()
