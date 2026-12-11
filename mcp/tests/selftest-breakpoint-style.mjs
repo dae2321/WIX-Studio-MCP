@@ -221,6 +221,46 @@ if (d.skipped) {
   t("但 DOM 背景色没变（已知限制）", d.before === d.after, d.before + " -> " + d.after);
 }
 
+console.log("\n[4] responsiveLayout 是组件尺寸的唯一可写通道");
+const s = await run(`
+  const ref = await __findRef(${JSON.stringify(TEXT)});
+  if (!ref) return { skipped: true };
+  const cur = JSON.parse(JSON.stringify(ds.responsiveLayout.get(ref)));
+  if (!cur || !cur.componentLayout) return { skipped: true, reason: '该组件无 responsiveLayout 数据' };
+  const w0 = cur.componentLayout.width;
+  const h0 = cur.componentLayout.height;
+  const probeW = (w0 && w0.type === 'px' && w0.value > 100) ? w0.value - 20 : 120;
+  const probeH = (h0 && h0.type === 'px' && h0.value > 60) ? h0.value - 10 : 40;
+
+  const next = JSON.parse(JSON.stringify(cur));
+  next.componentLayout.width = { type: 'px', value: probeW };
+  next.componentLayout.height = { type: 'px', value: probeH };
+  try { ds.responsiveLayout.unpin(ref); } catch (e) { }
+  ds.responsiveLayout.update(ref, next);
+  await ds.waitForChangesAppliedAsync();
+  await sleep(900);
+
+  const back = ds.responsiveLayout.get(ref);
+  const st = document.querySelector('style[data-comp-id="' + ref.id + '"]');
+  const cssW = st ? (st.textContent.match(/(?:^|[;{\\s])width:\\s*[0-9.]+px/) || [])[0] : null;
+  const el = document.getElementById(ref.id);
+  const domW = el ? Math.round(el.getBoundingClientRect().width) : null;
+
+  // 还原
+  ds.responsiveLayout.update(ref, cur);
+  await ds.waitForChangesAppliedAsync();
+  await sleep(700);
+  return { probeW, probeH, savedW: back.componentLayout.width, savedH: back.componentLayout.height, cssW, domW, restoredW: ds.responsiveLayout.get(ref).componentLayout.width };
+`);
+if (s.skipped) {
+  console.log("  SKIP " + (s.reason || "该组件没有 responsiveLayout"));
+} else {
+  t("尺寸数据落盘", s.savedW && s.savedW.value === s.probeW, "w=" + s.probeW);
+  t("组件级 CSS 同步刷新", !!s.cssW && s.cssW.indexOf(String(s.probeW)) >= 0, s.cssW || "(none)");
+  t("DOM 宽度跟着变", s.domW !== null && Math.abs(s.domW - s.probeW) <= 2, "dom=" + s.domW);
+  t("还原后宽度复原", s.restoredW && s.restoredW.value !== s.probeW, JSON.stringify(s.restoredW));
+}
+
 console.log("\n结果: " + pass + " passed, " + fail + " failed");
 await browser.close().catch(() => {});
 process.exit(fail ? 1 : 0);

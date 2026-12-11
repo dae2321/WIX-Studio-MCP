@@ -346,7 +346,7 @@ server.tool("wix_list_pages", "列出全部页面：id、标题、slug、是否�
 server.tool(
   "wix_get_page",
   "读取单个页面的完整设置（标题、slug、SEO、隐藏、索引）。",
-  { pageId: z.string().describe("页面 id，例如 page-xxxx") },
+  { pageId: z.string().describe("页面 id，例如 c1dmp") },
   async ({ pageId }) => {
     try {
       const data = await dsEval(`
@@ -945,7 +945,7 @@ server.tool(
     componentId: z.string(),
     color: z.string().optional(),
     alpha: z.number().min(0).max(1).optional().describe("背景透明度，默认 1"),
-    imageUri: z.string().optional().describe("媒体 uri，如 media_xxxx~mv2.png"),
+    imageUri: z.string().optional().describe("媒体 uri，如 218c71_xxx~mv2.png"),
     imageAlt: z.string().optional(),
     imageWidth: z.number().optional(),
     imageHeight: z.number().optional(),
@@ -1715,7 +1715,7 @@ server.tool(
 
 server.tool(
   "wix_read_code",
-  "读取代码文件全文（如 styles/global.css、public/pages/page-xxxx.js）。",
+  "读取代码文件全文（如 styles/global.css、public/pages/c1dmp.js）。",
   { path: z.string() },
   async ({ path }) => {
     try {
@@ -3156,7 +3156,7 @@ server.tool(
   "wix_code_apply",
   "对单个代码文件做局部替换（不整文件覆盖）：返回替换次数与前后 diff，并自动把改前内容备份到 .state/code-backups。改 Velo 代码优先用这个，而不是 wix_write_code。",
   {
-    path: z.string().describe("文件路径，如 pages/Home.page-xxxx.js"),
+    path: z.string().describe("文件路径，如 pages/Home.c1dmp.js"),
     find: z.string().describe("要查找的内容；isRegex=true 时按正则"),
     replace: z.string(),
     isRegex: z.boolean().optional()

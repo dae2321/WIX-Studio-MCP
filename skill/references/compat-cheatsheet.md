@@ -271,6 +271,25 @@ Wix 按**容器宽高比**向图片服务请求裁切图，URL 形如：
 
 用 `wix_get_breakpoint_style` 可以直接看出有没有这个内联 clamp 挡着。
 
+**clamp 的 max 必须是实测的桌面渲染字号，不能靠猜。** 曾把 `PRODUCT CATEGORIES`
+的桌面字号当成 30px 写进 clamp 上限，结果桌面区块从 796 掉到 782（-14px）；
+真实值是 `44.4375px`（`font_2` 主题 + spx 缩放算出来的，肉眼看不出 44.4）。
+正确流程：
+
+```js
+// 1. 先把 data.text 还原成没有 style 的原文，量出桌面真实字号
+ds.components.data.update(ref, { ...d, text: '<h1 class="font_2"><span>PRODUCT CATEGORIES</span></h1>' });
+const fs = parseFloat(getComputedStyle(document.querySelector('#comp-xxx h1')).fontSize); // 44.4375
+// 2. vw = desk / 1265 * 100（基准是桌面画布 1265，不是 1440）
+// 3. 再写回 clamp(26px, 3.5127vw, 44.4375px)
+```
+
+另外两个细节：
+
+- `<hX>` 和 `<span>` **都要加同样的内联 style**，只给一个加不生效。
+- 反复 replace 容易叠出两个 `style="..."` 属性（`<h1 style="..." style="...">`），
+  写入前先确认当前 `data.text` 是干净原文，或直接拼接完整 HTML 覆盖。
+
 ### 8.6 手机端「大片空白」的根因模式
 
 区块比内容高出一大截、且空白总在底部：**容器行的 min 被写成了固定 px**，
@@ -282,6 +301,47 @@ Wix 按**容器宽高比**向图片服务请求裁切图，URL 形如：
 - 修法：把该断点的 `rows` 改回 `minmax(max-content, auto)`，`minHeight` 归 0；
   桌面端如果原本就有正常的最小高（如 Banner 的 640px），**不要一起改成 0**，
   否则会掉高度。三个断点要分别核对，别用一个值套所有断点。
+
+### 8.7 组件尺寸（宽/高）的真实入口是 `responsiveLayout`，不是 `components.layout`
+
+统一按钮宽高时，下面两条路都**会被静默吞掉**（返回值正常、DOM 不变）：
+
+- `ds.components.layout.update(ref, {width, height})` —— `get` 返回的 `width` 就是旧的，
+  `update` 后 `style[data-comp-id]` 里的 `width:180px` 一点没变。
+- `ds.components.style.update(ref, {...properties, width:'142px'})` —— 属性写进去了，
+  `get` 也能读回 `142px`，但组件级 CSS 规则里的字面量不刷新，DOM 仍是 `180px`。
+
+真正生效的是：
+
+```js
+const ref = { id: 'comp-xxx', type: 'DESKTOP' };
+const cur = JSON.parse(JSON.stringify(ds.responsiveLayout.get(ref)));
+cur.componentLayout.width  = { type: 'px', value: 142 };
+cur.componentLayout.height = { type: 'px', value: 42 };
+try { ds.responsiveLayout.unpin(ref); } catch (e) {}
+ds.responsiveLayout.update(ref, cur);   // → style[data-comp-id] 立即变成 width:142px
+```
+
+同一套结构里还有三个可用字段，改手机端内边距就靠最后一个：
+
+| 字段 | 作用 |
+|---|---|
+| `componentLayout.width/height/minHeight` | 组件自身尺寸 |
+| `itemLayout.margins.{top,bottom,left,right}` | 组件在父容器里的外边距（写死的大间距就藏在这） |
+| `containerLayout.padding.{top,bottom,left,right}` | 容器内边距（区块上下留白） |
+| `containerLayout.rows/columns` | 网格轨道 |
+
+要点：
+
+- **`containerLayout.padding` 与 CSS 里的 `padding-top` 一一对应**，改区块上下留白用它，
+  不要去找 `components.style`（容器的 style 快照里根本没有 padding 键）。
+- 手机端要写**断点指针**（`ds.components.variants.getPointer(桌面ref, {id:'variants-xxx',...})`），
+  写桌面 ref 只会改桌面。
+- `itemLayout.margins.top` 常被写成几百 px 的硬值（例如按钮 152px），
+  这是「标题和按钮之间一大片空白」的真正原因。改成按内容算的小值（如 55px）即可，
+  别再去改 `rowGap` —— 那属于另一层。
+- 手机端按钮若两个并排，先量父容器宽度再统一：父容器 258px 放两个 142px 会溢出，
+  这种成对按钮要一起按父容器宽度均分，不要强行拉成全局统一值。
 
 ## 9. 数值基线的量取方法（示例值）
 
