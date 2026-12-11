@@ -42,7 +42,12 @@ function setClipboard(value) {
   ], { windowsHide: true });
 }
 
-const SITE_ID = 'a54fa542-47fa-4519-8bb0-a31d01b1c0cd';
+// 站点 ID 不写死在仓库里，从环境变量读取
+const SITE_ID = process.env.WIX_SITE_ID || '';
+if (!SITE_ID) {
+  console.error('缺少 WIX_SITE_ID 环境变量，例如：\n  $env:WIX_SITE_ID = "<你的 metaSiteId>"');
+  process.exit(1);
+}
 const IDE_URL = `https://ide.wix-code.com/${SITE_ID}?branchId=00000000-0000-0000-0000-000000000000`;
 
 async function getContext() {
