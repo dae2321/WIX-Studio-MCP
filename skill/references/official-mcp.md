@@ -34,7 +34,7 @@ Trae 中官方 Wix MCP 以延迟工具提供：
 async () => {
   const res = await wix.request({
     scope: 'site',
-    siteId: 'a54fa542-47fa-4519-8bb0-a31d01b1c0cd',
+    siteId: '<siteId>',
     method: 'GET',
     url: '<从文档检索得到的只读接口>'
   });

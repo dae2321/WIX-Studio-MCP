@@ -5,7 +5,7 @@ description: Inspect and edit a Wix Studio site through the connected Edge brows
 
 # Wix Studio 编辑器 / Wix IDE 操作（查看 + 编辑）
 
-目标站点固定为 **My Site 129**：`siteId=a54fa542-47fa-4519-8bb0-a31d01b1c0cd`，`editorType=STUDIO`（Studio 1），线上域名 `https://shenzuyan9.wixstudio.com`。
+目标站点固定为 **<your-site>**：`siteId=<siteId>`，`editorType=STUDIO`（Studio 1），线上域名 `https://<your-site>.wixstudio.com`。
 
 ## 硬性约束（先读）
 

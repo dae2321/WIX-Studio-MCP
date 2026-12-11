@@ -3,8 +3,8 @@
 ## 识别与地址
 
 - 编辑器地址形如 `https://<站点名>.editor.wix.com/studio/<pageId>?metaSiteId=<siteId>&editorSessionId=<id>`。
-- 本项目的 `<站点名>` 为 `shenzuyan9-my-site-129`，`siteId` 为 `a54fa542-47fa-4519-8bb0-a31d01b1c0cd`。
-- 同一站点可能同时开着线上站点标签（`shenzuyan9.wixstudio.com`），匹配标签页时用 `editor\.wix\.com` 区分。
+- 本项目的 `<站点名>` 为 `<your-site>`，`siteId` 为 `<siteId>`。
+- 同一站点可能同时开着线上站点标签（`<your-site>.wixstudio.com`），匹配标签页时用 `editor\.wix\.com` 区分。
 
 ## 已验证的可见元素（2026-12-10 实测）
 

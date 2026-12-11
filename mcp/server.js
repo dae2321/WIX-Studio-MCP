@@ -55,10 +55,16 @@ const cfg = readJson(CONFIG_FILE, {});
 // cfg 已在顶部 import 之后读取；此处不再重复定义日志/重试/JSON 读写，
 // 它们统一放在 lib/ 下（paths / log / retry / respond）。
 const CDP_URL = process.env.WIX_CDP_URL || cfg.cdpUrl || "http://127.0.0.1:9222";
-let EDITOR_URL =
-  process.env.WIX_EDITOR_URL ||
-  cfg.editorUrl ||
-  "https://shenzuyan9-my-site-129.editor.wix.com/studio/dbc2f0cb-e202-483a-8f62-ebb6c0770eac?metaSiteId=a54fa542-47fa-4519-8bb0-a31d01b1c0cd";
+// 编辑器地址不写死在源码里：优先环境变量，其次 .state/config.json（用 wix_set_config 写入）。
+// 两者都没有时不阻塞启动（可先用 wix_sites 发现已打开的编辑器标签），
+// 仅在没有现成标签页时才提示配置。
+let EDITOR_URL = process.env.WIX_EDITOR_URL || cfg.editorUrl || "";
+
+const EDITOR_URL_HINT =
+  "未配置编辑器地址。三种方式任选：\n" +
+  "  1) 设置环境变量 WIX_EDITOR_URL\n" +
+  "  2) 调用 wix_set_config({ editorUrl: 'https://<你的站点>.editor.wix.com/studio/<pageId>?metaSiteId=<siteId>' })\n" +
+  "  3) 手动在 Edge 里打开 Studio 编辑器，然后调用 wix_sites 自动发现";
 
 let browser = null;
 let editorPage = null;
@@ -89,6 +95,7 @@ async function ensureFrame() {
   if (!editorPage) {
     const ctx = browser.contexts()[0];
     if (!ctx) throw new Error("没有可用的浏览器上下文");
+    if (!EDITOR_URL) throw new Error(EDITOR_URL_HINT);
     editorPage = await ctx.newPage();
     await editorPage.goto(EDITOR_URL, { waitUntil: "domcontentloaded", timeout: 90000 });
   }
@@ -268,6 +275,7 @@ server.tool(
     try {
       await connect();
       const target = url || EDITOR_URL;
+      if (!target) throw new Error(EDITOR_URL_HINT);
       let page = await findEditorPage();
       if (!page) {
         const ctx = browser.contexts()[0];
@@ -2108,6 +2116,7 @@ server.tool(
       const ctx = browser.contexts()[0];
       if (!ctx) throw new Error("没有可用的浏览器上下文");
       const existing = await findEditorPage();
+      if (!existing && !EDITOR_URL) throw new Error(EDITOR_URL_HINT);
       const page = existing || (await ctx.newPage());
       if (!existing) await page.goto(EDITOR_URL, { waitUntil: "domcontentloaded", timeout: 90000 });
       editorPage = page;

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 先查实测备忘
+    url: https://github.com/dae2321/WIX-Studio-MCP/blob/main/skill/references/compat-cheatsheet.md
+    about: 样式不生效、区块重叠、高度对不上这类问题，多半这里已有实测结论

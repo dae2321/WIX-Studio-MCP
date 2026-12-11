@@ -3,8 +3,8 @@
 ## 地址与识别
 
 - 标准入口：`https://ide.wix-code.com/<siteId>?branchId=00000000-0000-0000-0000-000000000000`
-- 本项目 `siteId=a54fa542-47fa-4519-8bb0-a31d01b1c0cd`。
-- 标签页标题为 `Wix IDE | my-site-129`；`wixctl` 用 `ide\.wix-code\.com` 匹配。
+- 本项目 `siteId=<siteId>`。
+- 标签页标题为 `Wix IDE | <your-site>`；`wixctl` 用 `ide\.wix-code\.com` 匹配。
 - 若标签不存在：`node scripts/wixctl.mjs open ide`（新开一个只读工作标签，不碰用户原标签）。
 
 ## 已验证的文件树（2026-12-10）

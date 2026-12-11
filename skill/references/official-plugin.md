@@ -66,7 +66,7 @@ scopes          offline_access wix:account   ← 只传 offline_access 会被直
 ```js
 name: "ExecuteWixAPI"
 args: {
-  siteId: "a54fa542-47fa-4519-8bb0-a31d01b1c0cd",
+  siteId: "<siteId>",
   code: "async () => { const r = await wix.request({ method:'GET', url:'...' }); return r.data; }",
   reason: "为什么要调（必填）",
   hasMutations: false,

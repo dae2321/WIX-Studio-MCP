@@ -1,6 +1,6 @@
 # 后台（Dashboard）可管理范围 · 实测清单
 
-> 实测日期 2026-12-11，站点 `My Site 129`（`a54fa542-47fa-4519-8bb0-a31d01b1c0cd`，Studio 1）。
+> 实测日期 2026-12-11，站点 `<your-site>`（`<siteId>`，Studio 1）。
 > 后台指 https://manage.wix.com/dashboard/<siteId>/setup，侧边栏实测 **73 个入口**。
 > 结论口径：**能读写 = ✅**；**只能读 = 📖**；**需人工 = 👤**；**不可用 = ❌**。
 
