@@ -1,0 +1,29 @@
+{
+  "name": "wix-studio-mcp",
+  "version": "1.2.1",
+  "description": "MCP server that drives the Wix Studio editor through its internal documentServices API over CDP, and aggregates the official Wix MCP (OAuth) into the same process.",
+  "type": "module",
+  "main": "server.js",
+  "bin": {
+    "wix-studio-mcp": "server.js"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "login": "node oauth-login.mjs",
+    "test": "node tests/selftest-all.mjs",
+    "test:eng": "node selftest-eng.mjs",
+    "test:log": "node selftest-log.mjs",
+    "test:retry": "node selftest-retry.mjs",
+    "test:style": "node tests/selftest-style.mjs",
+    "test:canvas": "node tests/selftest-canvas.mjs",
+    "test:snapshot": "node tests/selftest-snapshot.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "playwright-core": "^1.49.0",
+    "zod": "^3.24.0"
+  }
+}

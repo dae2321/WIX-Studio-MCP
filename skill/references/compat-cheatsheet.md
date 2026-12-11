@@ -1,0 +1,200 @@
+# Wix Studio 兼容性备忘（2026-12-11 实战验证）
+
+本文件记录在 My Site 129 首页改版中实测确认的**编译器行为、API 限制与数值基线**。
+遇到「样式写了不生效」「区块重叠」「高度对不上」时先查这里。
+
+## 1. global.css 的编译改写规则
+
+| 现象 | 原因 | 对策 |
+|---|---|---|
+| 写了 `#comp-xxx` 但颜色/字号不生效 | 编译期把选择器里的组件 id 加 `wixui-` 前缀，与真实 DOM 不匹配 | 不要用组件 id 写选择器 |
+| `[id$="comp-xxx"]`、`[id*="mx5vsvxp"]` 同样失效 | 同上，属性值里的 id 也会被改写 | 同上 |
+| `p + p { margin-top }` 变成空规则 | 相邻兄弟选择器被丢弃 | 改用内容层插空段 |
+| `margin / padding / display / width / height` 被剥离 | 编译器白名单不含布局属性 | 布局改动走 `responsiveLayout.update` |
+| 只有 `font-size` 生效、`color` 没生效 | 被 `.rich-text__text` 的 `!important` 压过 | 选择器提高特异性并加括号到 `span` |
+
+**保留可用的属性**：`font-*`、`line-height`、`letter-spacing`、`color`、`background`、
+`background-image`、`box-shadow`、`outline`、`border-radius`、`text-shadow`、`filter`、
+`transition`、`content`、`::before`、`:has()`、`@media`。
+
+**唯一可靠的选择器**：结构选择器。分两档，优先用前者。
+
+| 档位 | 写法 | 抗位移 | 说明 |
+|---|---|---|---|
+| **稳定**（推荐） | `main > section:has(h2):has(h3)`、`main > section:not(:has(h1)):has(h2):not(:has(h3))` | ✅ | 基于 DOM 结构签名，插删区块不受影响 |
+| **脆**（兜底） | `main > section:nth-of-type(3)` | ❌ | 位置一变就错位 |
+
+用 `wix_css_plan` 可直接拿到每块的稳定选择器。实测本站 6 个区块全部拿到了稳定选择器（`fragile: false`），
+平均长度 61 字符。
+
+**关键区分**：`:has(p:nth-of-type(3))` 里的 `nth-of-type` 是在**数区块内部的段落**，属于结构特征，
+**不会**因插删区块失效；只有 `section:nth-of-type(n)` 这种「区块自身位置」才脆。
+
+### 同一结构的区块怎么区分
+
+多个区块都可能是 `:has(h2)`，靠**元素计数**区分：
+
+```
+main > section:not(:has(h1)):has(h2):not(:has(h3)):has(p:nth-of-type(3))   ← 3 段以上
+main > section:not(:has(h1)):has(h2):not(:has(h3)):has(p:nth-of-type(2))   ← 2 段
+main > section:has(h1):has(h2):not(:has(h3))                               ← 带 h1 的
+```
+
+## 2. 坐标必须用文档绝对坐标
+
+`getBoundingClientRect()` 返回的是**视口坐标**，随滚动变化。直接返回会导致：
+
+- 同一区块滚一下 `y` 就从 3060 变成 -2770
+- 与历史基线无法比较
+- 误判为「布局崩了」
+
+**正确写法**：加上滚动偏移
+
+```js
+const sx = window.scrollX || document.documentElement.scrollLeft || 0;
+const sy = window.scrollY || document.documentElement.scrollTop || 0;
+box = { x: b.x + sx, y: b.y + sy, w: b.width, h: b.height };
+```
+
+已在 `wix_sections_audit`、`wix_measure`、`wix_move_component` 修正，实测滚到顶/底读数一致。
+
+**例外不需要改**：只取 `width/height` 的地方（不受滚动影响），以及两个元素做相交判断的地方
+（滚动对两者影响相同，相对关系不变）。
+
+
+## 2. nth-of-type 会随区块增删整体位移
+
+插入一个区块后，后面所有区块的序号 +1，靠 `nth-of-type` 定位的排版规则会整体错位
+（本次实际发生：WHY 的青色序号样式错跑到 PRODUCT CATEGORIES，区块高度 613 → 676）。
+
+处理流程：
+
+1. `wix_sections_audit` 拿到新的 `nthOfType` 序号
+2. 更新 global.css 里所有 `nth-of-type(n)`
+3. `wix_css_set` 写入
+4. `wix_sections_audit` 复查高度与字号
+
+更稳的写法：让选择器绑定该区块独有特征（例如它内部才有 `h3`），而不是纯序号。
+
+## 3. 区块顺序 = gridArea 行号
+
+页面子项按 `itemLayout.gridArea.rowStart` 排布。`duplicate` 出来的区块会继承源区块的行号，
+直接导致两个区块叠在同一行。必须重编号：
+
+- `wix_insert_section_after` — 复制 + 插位 + 自动重编号
+- `wix_reorder_sections` — 按给定顺序重排 + 重编号
+- `wix_reindex_rows` — 只做重编号
+
+## 4. 发布与编辑器会话
+
+- `ds.publish()` 之后**编辑器标签通常会被关闭**，后续改不动。先调 `wix_reopen_editor`。
+- 编辑器默认开启「自動儲存」，改动多数会落盘；但发布前仍应显式 `wix_save`。
+- 发布前必须用 `wix_sections_audit` 检查 `hidden` 字段，避免把误隐藏的区块发上线。
+
+## 5. 画布宽度影响所有读数
+
+区块尺寸走 `spx`（随画布缩放）。实测：
+
+| 浏览器窗口内宽 | 编辑器画布 | 影响的读数 |
+|---|---|---|
+| 1578 | 1485 | 基准值 |
+| 1280 | 1265 | 区块普遍变高（文字折行更多） |
+
+同一区块在 1265 画布下可能是 640，在 1485 下是 235。**对账前先 `wix_set_canvas` 到 1485。**
+
+断点切换必须点顶栏按钮（`deviceType.set` 不会改变画布宽度）：
+
+```
+[data-hook="breakpoint-1001-up"]   桌面
+[data-hook="breakpoint-751-1000"]  平板
+[data-hook="breakpoint-320-750"]   手机（画布 390）
+```
+
+## 6. 隐藏优于删除
+
+`ds.components.responsiveLayout.update(ref, { componentLayout: { hidden: true } })`
+即隐藏区块，可随时恢复。删除后无法从编辑器恢复（只能用 `ds.history.undo`，
+而实测 **MCP 的布局/样式写入都不进撤销历史**，见第 6.1 节）。
+
+## 6.1 布局和样式都不可撤销，只能靠快照回滚
+
+实测（2026-12-11）：走完一次 `ds.responsiveLayout.update` 或 `ds.components.style.update`
+之后，`ds.history.canUndo()` 仍然是 `false`。快照 id 会递增（如 `...-47` → `-48`），
+但那个快照不可撤销。
+
+结论：**MCP 改布局、改样式都没有 Ctrl+Z**。所有写入工具因此都会在写前自动把数据
+落到 `.state/layout-backups/`，并返回 `backupFile`。
+
+快照的 `kind` 决定还原路径：
+
+| kind | 数据来源 | 覆盖工具 |
+|---|---|---|
+| `layout` | `responsiveLayout.get` | 改边距/宽高、隐藏、插块、重排、重编号、移动、删除 |
+| `style` | `components.style.get` | `wix_set_component_style`、`wix_set_text_style`、`wix_set_button_style` |
+| `style+design` | style + design | `wix_set_section_background`（色 + 背景图同时改） |
+| `theme` | `theme.colors` | `wix_set_theme_color` |
+| `pageBg` | `pages.data.pageBackgrounds` | `wix_set_page_background` |
+
+回滚：`wix_layout_restore({ backup })`，先 `dryRun:true` 可只比对不写入。
+
+实测（`npm run test:snapshot`，8/8）：
+
+- layout：高度 522 → 200 → 还原回 522，JSON diff = 0
+- style：`alpha-bg` 1 → 0.33 → 逐字节还原（314B）
+- 旧快照 `{layout}` 单键格式仍能识别
+
+**坑：`metaData.sig` 每次写入都会重算**。样式对象的 `metaData.sig` 是内容签名，
+还原成功后 Wix 会重新算一个新值（实测 `o0m-17 → o0m-27`），
+直接比 JSON 会误报 `match:false`。所以 `wix_layout_restore` 比对前会先剔除
+`sig` 再比较（`normalize()`），真实内容差异仍然能检出。
+
+注意：快照只含布局/样式，**不含内容与组件树**，删掉的组件不能靠它复原。
+
+## 7. 截图
+
+- `page.screenshot()` 常因字体/元素不稳定而超时，改用 CDP：
+
+```js
+const cdp = await page.context().newCDPSession(page);
+await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, clip: { x, y, width, height, scale: 1 } });
+```
+
+- 编辑器侧栏会遮挡画布（画布 1485 但窗口可见区更窄）。**位置与尺寸以 DOM
+  `getBoundingClientRect()` 为准**，截图只用来确认观感。
+
+## 8. 响应式布局数据结构（SingleLayoutData）
+
+```js
+{
+  itemLayout: { alignSelf, justifySelf, margins: { top,right,bottom,left: {type:'spx'|'px', value} }, gridArea: { rowStart,rowEnd,columnStart,columnEnd } },
+  componentLayout: { width: {type:'percentage'|'px'|'auto'|'maxContent', value}, height: {type:'px'|'auto'}, hidden },
+  containerLayout: { type:'GridContainerLayout', rows, columns, padding, rowGap, columnGap, contentMaxWidth }
+}
+```
+
+- 容器必须用 `ds.components.responsiveLayout.get/update`；
+  `ds.components.layout.update` 对响应式容器无效（只返回 160×90 占位）。
+- 堆叠容器用 `type: 'StackContainerLayout'` + `direction: 'column'|'row'`，
+  子项用 `StackItemLayout` 的 `order` 控制顺序，`margins` 控制间距。
+
+## 9. 首页数值基线（画布 1485）
+
+- 内容左边界 `x=142`（五个内容区块 `contentMaxWidth = 1200`）
+- 区块高度：Banner 495 / 描述板块 235 / 30 Years 472 / Online Security 780 / Products 669 / Why 614
+- Banner：背景图 5906×1969（3:1），容器 1485×495 正好满铺；加高会横向裁切并切掉图内烘焙文字
+- WHY 左卡片：600×598，内边距 30，标题 `x=142`，按钮 173×42
+
+## 10. 工具选择速查
+
+| 需求 | 工具 |
+|---|---|
+| 布局体检（高度/留白/重叠/隐藏） | `wix_sections_audit` |
+| 插入区块 | `wix_insert_section_after` |
+| 调整区块顺序 | `wix_reorder_sections` / `wix_reindex_rows` |
+| 显示或隐藏区块 | `wix_set_section_visible` |
+| 读写自定义 CSS | `wix_css_get` / `wix_css_set` |
+| 富文本段间距 | `wix_rich_text_gap` |
+| 统一画布宽度 | `wix_set_canvas` |
+| 布局或样式改错要回滚 | `wix_layout_restore`（先 `{}` 列快照，再 `dryRun` 试算） |
+| 发布后继续操作 | `wix_reopen_editor` |
+| 兜底 | `wix_eval`（直接跑 documentServices） |
