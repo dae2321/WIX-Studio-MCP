@@ -69,17 +69,44 @@ try {
 
   // ---------- Phase 2 只读结构 ----------
   const pages = await t('wix_list_pages', {}, r => 'pages=' + (Array.isArray(r) ? r.length : JSON.stringify(r).slice(0, 40)));
-  const pid = 'c1dmp';
+  // 页面与组件都不写死：取第一个页面、第一个区块、区块内第一个文本组件
+  const pid = Array.isArray(pages) && pages[0] ? pages[0].id : null;
+  if (!pid) { bad('wix_list_pages', '没有可用页面，无法继续'); throw new Error('no page'); }
   await t('wix_get_page', { pageId: pid }, r => 'title=' + r.title);
   await t('wix_page_structure', { pageId: pid, textOnly: true, maxDepth: 3 }, r => 'nodes=' + (Array.isArray(r) ? r.length : 'obj'));
-  await t('wix_list_sections', { pageId: pid }, r => 'sections=' + (Array.isArray(r) ? r.length : 'obj'));
+
+  const secs = await call('wix_list_sections', { pageId: pid });
+  const secList = Array.isArray(secs) ? secs : (secs && Array.isArray(secs.sections) ? secs.sections : []);
+  const targetSection = secList.find(s => !s.hidden) || secList[0];
+  const SECTION_ID = targetSection ? targetSection.id : null;
+  if (secList.length) ok('wix_list_sections', 'sections=' + secList.length);
+  else bad('wix_list_sections', '没有区块');
+
+  // 区块里找一个文本组件（写入类测试要用）
+  let TEXT_ID = null;
+  if (SECTION_ID) {
+    const st = await call('wix_page_structure', { pageId: pid, rootId: SECTION_ID, textOnly: true, maxDepth: 4 });
+    const flat = [];
+    const walk = (n) => { if (!n) return; if (Array.isArray(n)) return n.forEach(walk); flat.push(n); if (n.children) walk(n.children); };
+    walk(st);
+    const textNode = flat.find(n => n && n.id && /comp-/.test(n.id) && n.text);
+    TEXT_ID = textNode ? textNode.id : null;
+  }
+  console.log('DISCOVERED page=' + pid + ' section=' + SECTION_ID + ' text=' + TEXT_ID);
+
   await t('wix_find_images', { pageId: pid }, r => 'images=' + (Array.isArray(r) ? r.length : 'obj'));
-  await t('wix_get_component', { componentId: 'comp-mx5w4czg' }, r => 'hasData=' + !!r);
-  await t('wix_get_component_style', { componentId: 'comp-mx5w4czo' }, r => 'font=' + (r.style && r.style.properties ? r.style.properties.fontSize : '?'));
-  await t('wix_get_responsive_layout', { componentId: 'comp-mx5w4czg' }, r => 'hasLayout=' + !!r.layout);
+  if (SECTION_ID) {
+    await t('wix_get_component', { componentId: SECTION_ID }, r => 'hasData=' + !!r);
+    await t('wix_get_responsive_layout', { componentId: SECTION_ID }, r => 'hasLayout=' + !!r.layout);
+  } else { skip('wix_get_component', '没发现区块'); skip('wix_get_responsive_layout', '没发现区块'); }
+  if (TEXT_ID) {
+    await t('wix_get_component_style', { componentId: TEXT_ID }, r => 'font=' + (r.style && r.style.properties ? r.style.properties.fontSize : '?'));
+  } else skip('wix_get_component_style', '没发现文本组件');
   await t('wix_diagnose_layout', {}, r => 'overlaps=' + (r.overlaps ? r.overlaps.length : r.overlapCount));
   await t('wix_sections_audit', {}, r => 'secs=' + r.sectionCount + ' overlaps=' + r.overlapCount);
-  await t('wix_measure', { componentIds: ['comp-mx5w4czg', 'comp-mx5w4czo'] }, r => 'items=' + r.items.length);
+  const measureIds = [SECTION_ID, TEXT_ID].filter(Boolean);
+  if (measureIds.length) await t('wix_measure', { componentIds: measureIds }, r => 'items=' + r.items.length);
+  else skip('wix_measure', '没有可量测组件');
   await t('wix_baseline_save', {}, r => 'heights=' + JSON.stringify(r.heights));
   await t('wix_baseline_diff', {}, r => 'changed=' + r.changed + ' n=' + r.diffCount);
   await t('wix_checkpoint', { label: 'selftest' }, r => 'snap=' + String(r.snapshotId).slice(0, 18));
@@ -106,35 +133,51 @@ try {
   const bk = await t('wix_code_backup', { path: 'styles/global.css' }, r => 'files=' + r.fileCount);
 
   // ---------- Phase 5 截图 ----------
-  await t('wix_shot_section', { componentId: 'comp-mx5w4czg' }, r => 'shot=' + r.file.split('\\').pop());
+  if (SECTION_ID) await t('wix_shot_section', { componentId: SECTION_ID }, r => 'shot=' + r.file.split('\\').pop());
+  else skip('wix_shot_section', '没发现区块');
   await t('wix_ui_shot_window', {}, r => 'shot=' + r.file.split('\\').pop());
 
   // ---------- Phase 6 可回滚写入 ----------
-  const style = await call('wix_get_component_style', { componentId: 'comp-mx5w4d03__item1' });
-  const origSize = style && style.style && style.style.properties ? style.style.properties.fontSize : null;
-  if (origSize) {
-    await t('wix_set_text_style', { componentId: 'comp-mx5w4d03__item1', fontSize: '35px' }, r => JSON.stringify(r).slice(0, 40));
-    const chk = await call('wix_get_component_style', { componentId: 'comp-mx5w4d03__item1' });
-    const nowSize = chk && chk.style && chk.style.properties ? chk.style.properties.fontSize : null;
-    if (nowSize === '35px') ok('wix_set_text_style:verify', '35px 生效');
-    else bad('wix_set_text_style:verify', '期望 35px，实得 ' + nowSize);
-    await t('wix_set_text_style', { componentId: 'comp-mx5w4d03__item1', fontSize: origSize }, r => 'restored ' + origSize);
-  } else {
-    skip('wix_set_text_style', '取不到原始字号');
-  }
+  if (TEXT_ID) {
+    const style = await call('wix_get_component_style', { componentId: TEXT_ID });
+    const origSize = style && style.style && style.style.properties ? style.style.properties.fontSize : null;
+    const probeSize = origSize === '35px' ? '30px' : '35px';
+    if (origSize) {
+      await t('wix_set_text_style', { componentId: TEXT_ID, fontSize: probeSize }, r => JSON.stringify(r).slice(0, 40));
+      const chk = await call('wix_get_component_style', { componentId: TEXT_ID });
+      const nowSize = chk && chk.style && chk.style.properties ? chk.style.properties.fontSize : null;
+      if (nowSize === probeSize) ok('wix_set_text_style:verify', probeSize + ' 生效');
+      else bad('wix_set_text_style:verify', '期望 ' + probeSize + '，实得 ' + nowSize);
+      await t('wix_set_text_style', { componentId: TEXT_ID, fontSize: origSize }, r => 'restored ' + origSize);
+      const back = await call('wix_get_component_style', { componentId: TEXT_ID });
+      const backSize = back && back.style && back.style.properties ? back.style.properties.fontSize : null;
+      if (backSize === origSize) ok('wix_set_text_style:restore', '已回到 ' + origSize);
+      else bad('wix_set_text_style:restore', '期望回到 ' + origSize + '，实得 ' + backSize);
+    } else {
+      skip('wix_set_text_style', '取不到原始字号');
+    }
 
-  const comp = await call('wix_get_component', { componentId: 'comp-mx5w4czo' });
-  const compHtml = comp && comp.data ? comp.data.text : null;
-  if (compHtml) {
-    await t('wix_set_text', { componentId: 'comp-mx5w4czo', html: compHtml }, r => 'noop write ok');
-  } else skip('wix_set_text', '取不到原始 html');
+    const comp = await call('wix_get_component', { componentId: TEXT_ID });
+    const compHtml = comp && comp.data ? comp.data.text : null;
+    if (compHtml) {
+      await t('wix_set_text', { componentId: TEXT_ID, html: compHtml }, r => 'noop write ok');
+    } else skip('wix_set_text', '取不到原始 html');
+  } else {
+    skip('wix_set_text_style', '没发现文本组件');
+    skip('wix_set_text', '没发现文本组件');
+  }
 
   const pg = await call('wix_get_page', { pageId: pid });
   if (pg && pg.title) {
     await t('wix_update_page', { pageId: pid, title: pg.title }, r => 'noop title=' + (r.title || '?'));
   } else skip('wix_update_page', '取不到页面标题');
 
-  await t('wix_set_section_visible', { componentId: 'comp-mx5w4cyy', visible: true }, r => 'hidden=' + r.hidden);
+  if (SECTION_ID) {
+    // 先读当前状态，再写回原值，避免把用户手动隐藏的区块改回可见
+    const cur = secList.find(s => s.id === SECTION_ID);
+    const wasVisible = cur ? !cur.hidden : true;
+    await t('wix_set_section_visible', { componentId: SECTION_ID, visible: wasVisible }, r => 'hidden=' + r.hidden);
+  } else skip('wix_set_section_visible', '没发现区块');
 
   // ---------- Phase 7 保护与官方 ----------
   await t('wix_publish', { confirm: false }, null, { expectError: true });

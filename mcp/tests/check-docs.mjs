@@ -1,0 +1,42 @@
+// 校验文档里提到的 wix_* 工具是否都真实存在于源码中
+import fs from "node:fs";
+import path from "node:path";
+
+const ROOT = process.argv[2] || process.cwd();
+const server = fs.readFileSync(path.join(ROOT, "mcp/server.js"), "utf8");
+const official = fs.readFileSync(path.join(ROOT, "mcp/lib/official.mjs"), "utf8");
+
+const real = new Set();
+for (const m of server.matchAll(/^server\.tool\(\s*\n?\s*"(wix_[a-z0-9_]+)"/gm)) real.add(m[1]);
+for (const m of server.matchAll(/^server\.tool\("(wix_[a-z0-9_]+)"/gm)) real.add(m[1]);
+for (const m of official.matchAll(/"(wix_(?:auth|official)[a-z0-9_]*)"/g)) real.add(m[1]);
+
+const docs = [];
+const walk = (d) => {
+  for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    if (e.name === "node_modules" || e.name === ".git" || e.name === ".state") continue;
+    const p = path.join(d, e.name);
+    if (e.isDirectory()) walk(p);
+    else if (/\.md$/.test(e.name)) docs.push(p);
+  }
+};
+walk(ROOT);
+
+let problems = 0;
+for (const doc of docs) {
+  const text = fs.readFileSync(doc, "utf8");
+  const mentioned = new Set();
+  for (const m of text.matchAll(/\b(wix_[a-z0-9_]+)\b/g)) mentioned.add(m[1]);
+  const missing = [...mentioned].filter((x) => !real.has(x));
+  if (missing.length) {
+    problems += missing.length;
+    console.log("\n" + path.relative(ROOT, doc));
+    for (const x of missing) console.log("  文档提到但源码没有: " + x);
+  }
+}
+
+console.log("\n实际工具数: " + real.size + " (编辑器 " +
+  [...real].filter((x) => !/^wix_(auth|official)/.test(x)).length + " + 官方 5)");
+console.log("文档问题数: " + problems);
+console.log("已扫描文档: " + docs.length);
+process.exit(problems ? 1 : 0);

@@ -172,10 +172,66 @@ await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, cli
 }
 ```
 
-- 容器必须用 `ds.components.responsiveLayout.get/update`；
-  `ds.components.layout.update` 对响应式容器无效（只返回 160×90 占位）。
 - 堆叠容器用 `type: 'StackContainerLayout'` + `direction: 'column'|'row'`，
   子项用 `StackItemLayout` 的 `order` 控制顺序，`margins` 控制间距。
+
+### 8.1 手机/平板断点数据在 `scopedLayouts`，不在 `responsiveLayout.get(桌面ref)`
+
+这是踩过最久的一个坑，务必读完。
+
+```
+桌面布局  →  serialize().layouts
+断点布局  →  serialize().scopedLayouts['variants-xxxx']   ← 每个断点一份
+```
+
+- `ds.responsiveLayout.get(桌面ref)` **永远只返回桌面数据**，传 `variantId`、
+  `breakpoint`、`device`、`type:'MOBILE'` 任何参数都会被忽略——所以「在手机断点下
+  改布局却没反应」不是写失败，而是读写根本不在同一份数据上。
+- `ds.deviceType.get()` 恒为 `'DESKTOP'`，与画布当前断点无关，**不能用来判断上下文**。
+  切换断点请用 `wix_set_breakpoint`（点 UI 上的 `[data-hook="breakpoint-320-750"]`）。
+- `ds.breakpoints.get()` 不可用（对任何参数抛 `Cannot read properties of null`）。
+
+**正确读写姿势**：
+
+```js
+// 1. 拿到该组件受哪些断点影响
+const affecting = ds.components.variants.getAllAffectingVariantsGroupedByVariantType(ref);
+// → { BreakpointRange: [{id:'variants-xxx',type:'variants',pageId}] }
+
+// 2. 用「桌面 ref + 变体引用」构造变体指针，这一步不能省
+const ptr = ds.components.variants.getPointer(ref, {
+  id: 'variants-xxx', type: 'variants', pageId
+});
+
+// 3. 用变体指针读（此时读到的是手机端真实数据）
+const layout = ds.responsiveLayout.get(ptr);
+
+// 4. 改完整份再写回
+layout.componentLayout.minHeight = { type: 'px', value: 0 };
+layout.containerLayout.rows = [{ type: 'MinMaxSize', min: { type: 'maxContent' }, max: { type: 'auto' } }];
+ds.components.layout.update(ptr, layout);
+```
+
+- 写入入口是 `ds.components.layout.update(变体指针, 完整布局)`；
+  `ds.responsiveLayout.update(变体指针, ...)` 对断点无效（返回 null 且数据不变）。
+- **断点被 pin 住时写入会被静默吞掉**：不抛错、返回 null、数据不变。
+  先 `ds.responsiveLayout.unpin(ptr)` 再写。桌面数据同样会被 pin，症状一样。
+- 部分断点（实测 ≤1000 的平板断点）需要 `unpin` 才写得进去，手机断点则直接可写。
+  写完后**必须回读 `serialize().scopedLayouts` 确认落盘**，只看 DOM 会被渲染缓存骗。
+- 包装工具：`wix_get_breakpoint_layout` 读全部断点，`wix_update_breakpoint_layout`
+  按断点写（`rowsAuto` / `minHeightPx` / `heightAuto` / `alignSelf`）。
+
+### 8.2 手机端「大片空白」的根因模式
+
+区块比内容高出一大截、且空白总在底部：**容器行的 min 被写成了固定 px**，
+例如 `rows: [{min:{type:'px',value:889}}]` + `componentLayout.minHeight: 985px`。
+
+- 这种固定行高通常来自「某次在桌面把区块手动拉高」被编辑器镜像到各断点，
+  或者容器里有一个 `alignSelf: stretch` 的装饰性空容器把它撑起来。
+- 判据：`区块高度 - 最高子元素高度` 远大于 0。用这个差量找人，比看截图快。
+- 修法：把该断点的 `rows` 改回 `minmax(max-content, auto)`，`minHeight` 归 0；
+  桌面端如果原本就有正常的最小高（如 Banner 的 640px），**不要一起改成 0**，
+  否则会掉高度。三个断点要分别核对，别用一个值套所有断点。
 
 ## 9. 数值基线的量取方法（示例值）
 
@@ -207,6 +263,9 @@ Banner 容器     <宽>×<高>          （背景图按容器比例裁切，加�
 | 读写自定义 CSS | `wix_css_get` / `wix_css_set` |
 | 富文本段间距 | `wix_rich_text_gap` |
 | 统一画布宽度 | `wix_set_canvas` |
+| 切换断点 | `wix_set_breakpoint` |
+| 读手机/平板断点布局 | `wix_get_breakpoint_layout` |
+| 修手机端固定行高/空白 | `wix_update_breakpoint_layout`（`rowsAuto:true` + `minHeightPx:0`） |
 | 布局或样式改错要回滚 | `wix_layout_restore`（先 `{}` 列快照，再 `dryRun` 试算） |
 | 发布后继续操作 | `wix_reopen_editor` |
 | 兜底 | `wix_eval`（直接跑 documentServices） |

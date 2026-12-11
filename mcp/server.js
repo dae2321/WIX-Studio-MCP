@@ -1264,6 +1264,159 @@ server.tool(
   }
 );
 
+// ---- 断点级布局（手机/平板）-----------------------------------------------
+// 实测结论（2026-12-11）：
+// 1) 断点布局不在 ds.responsiveLayout.get(桌面ref) 里，而在 serialize().scopedLayouts[变体id]。
+// 2) 唯一可写入口是 ds.components.layout.update(变体指针, 完整布局)；
+//    变体指针必须用 ds.components.variants.getPointer(ref,{id,type:'variants',pageId}) 构造。
+// 3) 部分断点被 pin 住时会静默吞掉写入（返回值 null、数据不变），必须先 ds.responsiveLayout.unpin(变体指针)。
+// 4) ds.deviceType.get() 恒为 DESKTOP，与画布当前断点无关，不能用来判断上下文。
+server.tool(
+  "wix_get_breakpoint_layout",
+  "读取组件在各断点（手机 ≤750、平板 ≤1000）的真实布局。桌面数据用 wix_get_responsive_layout。用于排查手机端固定行高造成的空白。",
+  { componentId: z.string() },
+  async ({ componentId }) => {
+    try {
+      const res = await dsEval(`
+        const ref = await __ref(${JSON.stringify(componentId)});
+        const pageId = ref.pageId || __curPage();
+        let ser = null;
+        try { ser = ds.components.serialize(ref); } catch (e) { }
+        const referred = (ser && ser.referredVariants) || {};
+        let affecting = {};
+        try { affecting = ds.components.variants.getAllAffectingVariantsGroupedByVariantType(ref) || {}; } catch (e) { }
+        const groups = [];
+        for (const k of Object.keys(affecting)) for (const v of (affecting[k] || [])) groups.push(v);
+
+        const brief = (l) => l ? {
+          minHeight: l.componentLayout && l.componentLayout.minHeight,
+          height: l.componentLayout && l.componentLayout.height,
+          hidden: l.componentLayout && l.componentLayout.hidden,
+          rows: l.containerLayout && l.containerLayout.rows,
+          columns: l.containerLayout && l.containerLayout.columns,
+          padding: l.containerLayout && l.containerLayout.padding,
+          alignSelf: l.itemLayout && l.itemLayout.alignSelf
+        } : null;
+
+        const out = {};
+        const seen = {};
+        const addOne = (vref) => {
+          if (!vref || !vref.id || seen[vref.id]) return;
+          seen[vref.id] = 1;
+          const range = (referred[vref.id] && referred[vref.id].data) || null;
+          const label = range ? (range.min + '-' + range.max) : vref.id;
+          let layout = null, err = null;
+          try {
+            const ptr = ds.components.variants.getPointer(ref, { id: vref.id, type: 'variants', pageId });
+            layout = ds.responsiveLayout.get(ptr);
+          } catch (e) { err = String(e && e.message || e); }
+          out[label] = { variantId: vref.id, canvasSize: range && range.canvasSize || null, layout: brief(layout), error: err };
+        };
+        for (const v of groups) addOne(v);
+        for (const k of Object.keys(referred)) addOne({ id: k, type: 'variants', pageId });
+
+        const desk = ds.responsiveLayout.get(ref);
+        return {
+          id: ref.id,
+          pageId,
+          desktop: brief(desk),
+          breakpoints: out,
+          storedScopedLayouts: ser && ser.scopedLayouts ? Object.keys(ser.scopedLayouts) : []
+        };`);
+      return ok(res);
+    } catch (e) { return fail(e); }
+  }
+);
+
+server.tool(
+  "wix_update_breakpoint_layout",
+  "按断点写布局（修复手机端固定行高/多余空白的唯一可行路径）。\nrowsAuto=true 把行高改回 minmax(max-content,auto)；minHeightPx=0 清掉固定最小高。\n不传 variantId 则同时写入该组件所有非桌面断点。写入前自动快照。",
+  {
+    componentId: z.string(),
+    variantId: z.string().optional(),
+    rowsAuto: z.boolean().optional(),
+    minHeightPx: z.number().optional(),
+    heightAuto: z.boolean().optional(),
+    alignSelf: z.enum(["start", "center", "end", "stretch"]).optional()
+  },
+  async ({ componentId, variantId, rowsAuto, minHeightPx, heightAuto, alignSelf }) => {
+    try {
+      const backupFile = await snapshotState([componentId], "layout", "breakpoint");
+      const res = await dsEval(`
+        const ref = await __ref(${JSON.stringify(componentId)});
+        const pageId = ref.pageId || __curPage();
+        const wantVariant = ${JSON.stringify(variantId || "")};
+        const rowsAuto = ${rowsAuto === true};
+        const minHeightPx = ${minHeightPx === undefined ? "null" : JSON.stringify(minHeightPx)};
+        const heightAuto = ${heightAuto === true};
+        const alignSelf = ${JSON.stringify(alignSelf || "")};
+
+        let ser = null;
+        try { ser = ds.components.serialize(ref); } catch (e) { }
+        const referred = (ser && ser.referredVariants) || {};
+        let affecting = {};
+        try { affecting = ds.components.variants.getAllAffectingVariantsGroupedByVariantType(ref) || {}; } catch (e) { }
+        const cands = [];
+        for (const k of Object.keys(affecting)) for (const v of (affecting[k] || [])) cands.push(v);
+        for (const k of Object.keys(referred)) cands.push({ id: k, type: 'variants', pageId });
+
+        const targets = [];
+        const seen = {};
+        for (const v of cands) {
+          if (!v || !v.id || seen[v.id]) continue;
+          if (wantVariant && v.id !== wantVariant) continue;
+          seen[v.id] = 1;
+          targets.push(v.id);
+        }
+        if (wantVariant && !targets.length) return { error: '断点不存在: ' + wantVariant, available: Object.keys(referred) };
+
+        const results = [];
+        for (const vid of targets) {
+          const ptr = ds.components.variants.getPointer(ref, { id: vid, type: 'variants', pageId });
+          const before = ds.responsiveLayout.get(ptr);
+          if (!before) { results.push({ variantId: vid, error: '读不到该断点布局（可能被 pin 住）' }); continue; }
+          const next = JSON.parse(JSON.stringify(before));
+          if (rowsAuto) next.containerLayout.rows = [{ type: 'MinMaxSize', min: { type: 'maxContent' }, max: { type: 'auto' } }];
+          next.componentLayout = next.componentLayout || {};
+          if (minHeightPx !== null) next.componentLayout.minHeight = { type: 'px', value: minHeightPx };
+          if (heightAuto) next.componentLayout.height = { type: 'auto' };
+          if (alignSelf) { next.itemLayout = next.itemLayout || {}; next.itemLayout.alignSelf = alignSelf; }
+
+          // pin 住的断点会静默吞写入，先 unpin
+          let unpinned = false;
+          try { ds.responsiveLayout.unpin(ptr); unpinned = true; } catch (e) { }
+          try { ds.components.layout.update(ptr, next); } catch (e) { }
+
+          let after = ds.responsiveLayout.get(ptr);
+          const unchanged = after && JSON.stringify(after.containerLayout.rows) === JSON.stringify(before.containerLayout.rows)
+            && JSON.stringify(after.componentLayout.minHeight) === JSON.stringify(before.componentLayout.minHeight);
+          let retried = false;
+          if (unchanged) {
+            try { ds.components.layout.validateAndForceUpdateLayout(ptr, next); } catch (e) { }
+            after = ds.responsiveLayout.get(ptr);
+            retried = true;
+          }
+          results.push({
+            variantId: vid,
+            unpinned,
+            retried,
+            before: { rows: before.containerLayout.rows, minHeight: before.componentLayout.minHeight },
+            after: after ? { rows: after.containerLayout.rows, minHeight: after.componentLayout.minHeight } : null,
+            applied: !!(after && JSON.stringify(after.containerLayout.rows) === JSON.stringify(next.containerLayout.rows))
+          });
+        }
+        try { await ds.waitForChangesAppliedAsync(); } catch (e) { }
+        await sleep(800);
+        const el = document.getElementById(ref.id);
+        const rect = el ? (() => { const b = el.getBoundingClientRect(); return { width: Math.round(b.width), height: Math.round(b.height) }; })() : null;
+        let stored = null;
+        try { const s2 = ds.components.serialize(ref); stored = s2 && s2.scopedLayouts ? s2.scopedLayouts : null; } catch (e) { }
+        return { id: ref.id, canvasWidth: window.innerWidth, results, rect, storedKeys: stored ? Object.keys(stored) : [] };`);
+      return ok({ ...res, backupFile });
+    } catch (e) { return fail(e); }
+  }
+);
+
 server.tool(
   "wix_diagnose_layout",
   "诊断页面布局：找出真实重叠的文本组件、负外边距和溢出容器。",

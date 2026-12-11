@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org)
 [![MCP](https://img.shields.io/badge/MCP-compatible-blue.svg)](https://modelcontextprotocol.io)
-[![Tools](https://img.shields.io/badge/tools-88-informational.svg)]()
+[![Tools](https://img.shields.io/badge/tools-90-informational.svg)]()
 
 通过 CDP 驱动 **Wix Studio 编辑器内部 `documentServices` API** 的 MCP 服务器，并把 **官方 Wix MCP** 聚合进同一进程。
 
@@ -16,9 +16,9 @@
 
 | 通道 | 工具数 | 能力 |
 |---|---|---|
-| **编辑器通道** | 83 | 页面、区块、组件、响应式布局、`global.css`、Velo 代码、发布 |
+| **编辑器通道** | 85 | 页面、区块、组件、响应式布局、断点布局、`global.css`、Velo 代码、发布 |
 | **官方通道** | 5 个入口（转发官方 32 工具） | CMS、商品、媒体、站点信息、Wix REST |
-| **合计** | **88** | |
+| **合计** | **90** | |
 
 ### 能力一览
 
@@ -28,6 +28,7 @@
 | 区块 | 插入、复制、重排、隐藏、重编号（防重叠） |
 | 组件 | 增删、改文字、换图、挂链接、移动容器 |
 | 布局 | 响应式布局读写（`responsiveLayout`，唯一有效的布局写入方式） |
+| 断点布局 | 按桌面/平板/手机分别读写（`scopedLayouts`，修复手机端固定行高空白） |
 | 样式 | 组件样式、按钮 `$st-css`、主题色、页面/区块背景 |
 | CSS | `global.css` 读写、选择器规划、影响面预演、托管样式块 |
 | 代码 | Velo 文件树、读写、搜索、局部替换、备份还原、Lint |

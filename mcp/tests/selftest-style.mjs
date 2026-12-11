@@ -43,18 +43,43 @@ try {
   const cv = await call('wix_set_canvas', { canvasWidth: 1485 });
   console.log('canvas: ' + JSON.stringify(cv).slice(0, 220));
 
-  const before = await call('wix_get_component_style', { componentId: 'comp-mx5w4d03__item1' });
+  // 目标组件自动发现：第一个页面的第一个区块里，找一个有 fontSize 的文本组件
+  const pages = await call('wix_list_pages', {});
+  const pid = Array.isArray(pages) && pages[0] ? pages[0].id : null;
+  if (!pid) throw new Error('没有可用页面');
+  const secs = await call('wix_list_sections', { pageId: pid });
+  const secList = Array.isArray(secs) ? secs : (secs && Array.isArray(secs.sections) ? secs.sections : []);
+  let targetId = process.env.WIX_TEST_TEXT || null;
+  if (!targetId) {
+    for (const s of secList) {
+      const st = await call('wix_page_structure', { pageId: pid, rootId: s.id, textOnly: true, maxDepth: 4 });
+      const flat = [];
+      const walk = (n) => { if (!n) return; if (Array.isArray(n)) return n.forEach(walk); flat.push(n); if (n.children) walk(n.children); };
+      walk(st);
+      for (const n of flat) {
+        if (!n || !n.id || !/comp-/.test(n.id)) continue;
+        const stl = await call('wix_get_component_style', { componentId: n.id });
+        if (fontOf(stl)) { targetId = n.id; break; }
+      }
+      if (targetId) break;
+    }
+  }
+  if (!targetId) throw new Error('没找到带 fontSize 的文本组件，可用 WIX_TEST_TEXT 指定');
+  console.log('target: ' + targetId);
+
+  const before = await call('wix_get_component_style', { componentId: targetId });
   const orig = fontOf(before);
   console.log('orig fontSize=' + orig + ' keys=' + JSON.stringify(Object.keys(before || {})));
 
   if (orig) {
-    const set = await call('wix_set_text_style', { componentId: 'comp-mx5w4d03__item1', fontSize: '35px' });
+    const probe = orig === '35px' ? '30px' : '35px';
+    const set = await call('wix_set_text_style', { componentId: targetId, fontSize: probe });
     console.log('set: ' + (set.__err ? 'ERR ' + set.__err.slice(0, 140) : JSON.stringify(set).slice(0, 160)));
-    const after = await call('wix_get_component_style', { componentId: 'comp-mx5w4d03__item1' });
+    const after = await call('wix_get_component_style', { componentId: targetId });
     const now = fontOf(after);
-    console.log('after set fontSize=' + now + ' => ' + (now === '35px' ? 'PASS' : 'FAIL'));
-    const back = await call('wix_set_text_style', { componentId: 'comp-mx5w4d03__item1', fontSize: orig });
-    const fin = await call('wix_get_component_style', { componentId: 'comp-mx5w4d03__item1' });
+    console.log('after set fontSize=' + now + ' => ' + (now === probe ? 'PASS' : 'FAIL'));
+    await call('wix_set_text_style', { componentId: targetId, fontSize: orig });
+    const fin = await call('wix_get_component_style', { componentId: targetId });
     console.log('restore => ' + fontOf(fin) + ' (expect ' + orig + ') ' + (fontOf(fin) === orig ? 'PASS' : 'FAIL'));
   }
 } catch (e) { console.log('FATAL ' + e.message); }
