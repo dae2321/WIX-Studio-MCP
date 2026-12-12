@@ -1,10 +1,38 @@
 # WIX Studio MCP
 
+**Drive the Wix Studio editor from an AI agent.** 119 MCP tools that read and write real pages, sections, responsive layout, breakpoints and CSS — through the editor's own internal API.
+
+[![WIX Studio MCP — hero](docs/preview.png)](https://dae2321.github.io/WIX-Studio-MCP/)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org)
 [![MCP](https://img.shields.io/badge/MCP-compatible-blue.svg)](https://modelcontextprotocol.io)
 [![Tools](https://img.shields.io/badge/tools-119-informational.svg)]()
 [![Version](https://img.shields.io/badge/version-1.6.1-blue.svg)]()
+
+```bash
+git clone https://github.com/dae2321/WIX-Studio-MCP.git && cd WIX-Studio-MCP/mcp && npm install
+```
+
+**If this saves you time, a star helps other developers find it.** ⭐
+
+> ### The gap this fills
+>
+> Wix's **official MCP** handles CMS collections, stores and media — but it cannot touch page structure, layout or CSS.
+> The **Studio editor** can change all of that, yet exposes no public API.
+>
+> This project attaches over CDP to the editor's render frame and calls `window.documentServices` directly —
+> the same internal API the Studio UI uses when you drag a section. **Structured reads. Structured writes. No screen scraping.**
+
+| | |
+|---|---|
+| **119 tools** | 89 editor-channel + 30 aggregated official |
+| **Layout writes** | `responsiveLayout` — the only path that actually moves things |
+| **Breakpoints** | Desktop / tablet / mobile, with pin-state handling |
+| **Safety** | Every write snapshots to disk first; publishing gated by 6-check preflight |
+| **No undo, handled** | Layout writes skip the undo stack by design — snapshots cover it |
+
+---
 
 通过 CDP 驱动 **Wix Studio 编辑器内部 `documentServices` API** 的 MCP 服务器，并把 **官方 Wix MCP** 聚合进同一进程。
 

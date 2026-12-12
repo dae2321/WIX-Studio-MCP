@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://dae2321.github.io/WIX-Studio-MCP/sitemap.xml
