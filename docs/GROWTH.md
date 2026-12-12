@@ -14,10 +14,12 @@
 | 自动部署 | `.github/workflows/pages.yml` | push 到 main 自动发布到 GitHub Pages |
 | SEO 文件 | `docs/robots.txt`、`docs/sitemap.xml` | 让爬虫能找到并索引 |
 
-落地页刻意做成「编辑器画布」的视觉语言（标尺、选中框、量测标签、`comp-xxx` ID），
-用页面本身证明这个工具懂 Wix Studio —— 这比任何文案都有说服力。
+落地页走「技术手册」路线：白底、等宽字体、编号章节、表格化数据，首屏放真实终端输出
+（`cli.mjs list` 与 `wix_status` 的实际返回）。没有装饰图形，可信度来自内容本身。
 
-**启用后需要在仓库设置里做一步**：`Settings → Pages → Source` 选 **GitHub Actions**。
+Pages 已通过 API 启用（`build_type=workflow`），push 到 main 会自动部署，无需手动设置。
+注意：`configure-pages` 的 `enablement: true` 需要 admin 权限，GITHUB_TOKEN 没有，
+用它反而会让 workflow 失败，所以不要加。
 
 ---
 
@@ -29,7 +31,7 @@ GitHub 站内搜索和 Google 都依赖这几个字段，很多人完全忽略�
 
 - **Description**（仓库右上 Settings 顶部）：
   ```
-  119 MCP tools that read and write Wix Studio pages, layout, breakpoints and CSS — through the editor's internal API over CDP.
+  132 MCP tools that read and write Wix Studio pages, layout, breakpoints and CSS — through the editor's internal API over CDP.
   ```
   必须包含 `MCP`、`Wix Studio`、`layout` —— 这是开发者真实会搜的词。
 
@@ -58,7 +60,7 @@ MCP 目前没有中心化应用商店，流量分散在几个高权重列表里�
 
 提交时的**一句话描述**模板：
 
-> Wix Studio MCP — 119 tools to read and write Wix Studio page layout, responsive breakpoints and CSS through the editor's internal `documentServices` API over CDP. Unlike Wix's official MCP, it can change structure and styling.
+> Wix Studio MCP — 132 tools to read and write Wix Studio page layout, responsive breakpoints and CSS through the editor's internal `documentServices` API over CDP. Unlike Wix's official MCP, it can change structure and styling.
 
 关键：**明确写出「与官方 MCP 的差异」**。搜 MCP + Wix 的人，最想知道的就是这一点。
 

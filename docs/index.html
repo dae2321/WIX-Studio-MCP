@@ -1,10 +1,10 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WIX Studio MCP — programmatic control over the Wix Studio editor</title>
-<meta name="description" content="An open-source MCP server with 119 tools that reads and writes Wix Studio pages, sections, responsive layout, breakpoints and CSS through the editor's own internal API over Chrome DevTools Protocol.">
+<meta name="description" content="An open-source MCP server with 132 tools that reads and writes Wix Studio pages, sections, responsive layout, breakpoints and CSS through the editor's own internal API over Chrome DevTools Protocol.">
 <meta name="keywords" content="wix studio, mcp, model context protocol, claude, ai agent, wix automation, wix api, claude code, cursor, cdp">
 <meta name="author" content="dae2321">
 <link rel="canonical" href="https://dae2321.github.io/WIX-Studio-MCP/">
@@ -15,11 +15,11 @@
   "name": "WIX Studio MCP",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Windows, macOS, Linux",
-  "description": "An MCP server with 119 tools that read and write Wix Studio pages, sections, responsive layout, breakpoints and CSS through the editor's internal documentServices API over Chrome DevTools Protocol.",
+  "description": "An MCP server with 132 tools that read and write Wix Studio pages, sections, responsive layout, breakpoints and CSS through the editor's internal documentServices API over Chrome DevTools Protocol.",
   "url": "https://dae2321.github.io/WIX-Studio-MCP/",
   "codeRepository": "https://github.com/dae2321/WIX-Studio-MCP",
   "license": "https://opensource.org/licenses/MIT",
-  "softwareVersion": "1.6.1",
+  "softwareVersion": "1.9.0",
   "programmingLanguage": "JavaScript",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "keywords": "wix studio, model context protocol, mcp server, ai agent, claude, cursor, wix automation, chrome devtools protocol"
@@ -27,830 +27,539 @@
 </script>
 <meta property="og:type" content="website">
 <meta property="og:title" content="WIX Studio MCP — programmatic control over the Wix Studio editor">
-<meta property="og:description" content="119 MCP tools that read and write Wix Studio layout. Uses the editor's internal documentServices API over CDP. MIT, open source.">
+<meta property="og:description" content="132 MCP tools that read and write Wix Studio layout. Uses the editor's internal documentServices API over CDP. MIT, open source.">
 <meta property="og:url" content="https://dae2321.github.io/WIX-Studio-MCP/">
 <meta property="og:image" content="https://dae2321.github.io/WIX-Studio-MCP/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:site_name" content="WIX Studio MCP">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="WIX Studio MCP — 119 tools for the Wix Studio editor">
-<meta name="twitter:description" content="119 MCP tools that read and write Wix Studio layout, through the editor's own internal API. Open source, MIT.">
+<meta name="twitter:title" content="WIX Studio MCP — 132 tools for the Wix Studio editor">
+<meta name="twitter:description" content="132 MCP tools that read and write Wix Studio layout, through the editor's own internal API. Open source, MIT.">
 <meta name="twitter:image" content="https://dae2321.github.io/WIX-Studio-MCP/og.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230e0e11'/%3E%3Crect x='9' y='9' width='14' height='14' fill='none' stroke='%23b74149' stroke-width='2' transform='rotate(45 16 16)'/%3E%3Crect x='13.5' y='13.5' width='5' height='5' fill='%23b74149' transform='rotate(45 16 16)'/%3E%3C/svg%3E">
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23111'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='19' font-weight='700' fill='%23fff' text-anchor='middle'%3EW%3C/text%3E%3C/svg%3E">
 <style>
-:root{
-  --ink:#0e0e11;
-  --ink-2:#15151a;
-  --ink-3:#1d1d23;
-  --paper:#f4f2ec;
-  --paper-2:#e7e3d9;
-  --crimson:#b74149;
-  --crimson-dim:#7e2a30;
-  --amber:#c99a4e;
-  --sage:#7d9d86;
-  --line:rgba(244,242,236,.14);
-  --line-soft:rgba(244,242,236,.07);
-  --txt:rgba(244,242,236,.92);
-  --txt-dim:rgba(244,242,236,.56);
-  --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
-  --sans:'IBM Plex Sans',-apple-system,'Segoe UI',sans-serif;
-  --serif:'Instrument Serif',Georgia,serif;
-  --ruler:34px;
-}
-*{box-sizing:border-box}
-html{scroll-behavior:smooth}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
 body{
-  margin:0;background:var(--ink);color:var(--txt);
-  font-family:var(--sans);font-weight:300;font-size:16px;line-height:1.65;
-  padding:var(--ruler) 0 0 var(--ruler);
+  margin:0;max-width:100vw;overflow-x:hidden;
+  background:#fff;color:#111;
+  font-family:ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  font-size:13.5px;line-height:1.72;
+  font-variant-ligatures:none;
   -webkit-font-smoothing:antialiased;
-  overflow-x:hidden;
-  max-width:100vw;
 }
-/* ---------- canvas chrome ---------- */
-.grid-bg{
-  position:fixed;inset:0;pointer-events:none;z-index:0;
-  background-image:
-    radial-gradient(circle at 1px 1px, rgba(244,242,236,.10) 1px, transparent 0),
-    radial-gradient(ellipse 80% 60% at 20% -10%, rgba(183,65,73,.13), transparent 70%),
-    radial-gradient(ellipse 70% 50% at 90% 105%, rgba(201,154,78,.075), transparent 70%);
-  background-size:24px 24px,100% 100%,100% 100%;
-}
-.grain{
-  position:fixed;inset:0;z-index:1;pointer-events:none;opacity:.035;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)'/%3E%3C/svg%3E");
-}
-.ruler-top{
-  position:fixed;top:0;left:0;right:0;height:var(--ruler);z-index:40;
-  background:var(--ink-2);border-bottom:1px solid var(--line);
-  display:flex;align-items:center;overflow:hidden;
-  font-family:var(--mono);font-size:9px;color:var(--txt-dim);letter-spacing:.08em;
-}
-.ruler-top::before{
-  content:'';position:absolute;inset:0;
-  background:repeating-linear-gradient(90deg,rgba(244,242,236,.22) 0 1px,transparent 1px 12px);
-  background-size:auto 6px;background-position:0 100%;background-repeat:repeat-x;
-  opacity:.5;
-}
-.ruler-top span{position:relative;flex:1 1 0;padding-left:6px;text-align:left;white-space:nowrap}
-.ruler-top span:last-child{flex:0 0 auto;padding-right:8px}
-.ruler-left{
-  position:fixed;top:var(--ruler);left:0;bottom:0;width:var(--ruler);z-index:40;
-  background:var(--ink-2);border-right:1px solid var(--line);overflow:hidden;
-}
-.ruler-left::before{
-  content:'';position:absolute;inset:0;
-  background:repeating-linear-gradient(180deg,rgba(244,242,236,.22) 0 1px,transparent 1px 12px);
-  background-size:6px auto;background-position:100% 0;background-repeat:repeat-y;
-  opacity:.5;
-}
+::selection{background:#111;color:#fff}
+a{color:inherit;text-decoration:none}
+a:hover{text-decoration:underline;text-underline-offset:3px}
+p{margin:0 0 14px}
+p:last-child{margin-bottom:0}
+code,b{font-weight:600}
+code{font:inherit;background:#f4f4f4;padding:.1em .34em;border-radius:2px;word-break:break-word}
+hr{border:0;border-top:1px solid #e6e6e6;margin:0}
+
+.wrap{max-width:1040px;margin:0 auto;padding:0 28px}
+
 /* ---------- top bar ---------- */
-.topbar{
-  position:sticky;top:var(--ruler);z-index:35;
-  display:flex;align-items:center;gap:20px;
-  padding:14px 40px;background:rgba(14,14,17,.82);
-  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
-  border-bottom:1px solid var(--line-soft);
+.top{
+  position:sticky;top:0;z-index:20;background:#fff;
+  border-bottom:1px solid #111;
 }
-.mark{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:12px;letter-spacing:.06em;text-decoration:none;color:var(--txt)}
-.mark i{
-  width:18px;height:18px;border:1.5px solid var(--crimson);display:block;position:relative;
-  transform:rotate(45deg);
+.top-in{
+  max-width:1040px;margin:0 auto;padding:0 28px;
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+  height:46px;
 }
-.mark i::after{content:'';position:absolute;inset:4px;background:var(--crimson)}
-.mark b{font-weight:600}
-.topbar nav{margin-left:auto;display:flex;gap:26px;font-family:var(--mono);font-size:11px;letter-spacing:.08em}
-.topbar nav a{color:var(--txt-dim);text-decoration:none;transition:color .2s}
-.topbar nav a:hover{color:var(--crimson)}
-.gh{
-  display:inline-flex;align-items:center;gap:7px;
-  font-family:var(--mono);font-size:11px;letter-spacing:.06em;
-  padding:7px 14px;border:1px solid var(--line);color:var(--txt);text-decoration:none;
-  transition:border-color .2s,background .2s;
+.brand{display:flex;align-items:center;gap:9px;font-size:12px;letter-spacing:.09em;text-transform:uppercase;white-space:nowrap}
+.brand i{display:inline-block;width:11px;height:11px;background:#111;flex:0 0 auto}
+.brand b{font-weight:700}
+.brand span{color:#8a8a8a;font-weight:400}
+.nav{display:flex;gap:18px;font-size:12px;color:#555}
+.nav a:hover{color:#111}
+@media(max-width:720px){
+  .nav{display:none}
 }
-.gh:hover{border-color:var(--crimson);background:rgba(183,65,73,.09)}
-/* ---------- layout ---------- */
-main{position:relative;z-index:2}
-.wrap{max-width:1180px;margin:0 auto;padding:0 40px}
-.artboard{
-  position:relative;
-  border:1px solid var(--line-soft);
-  background:linear-gradient(180deg,rgba(21,21,26,.72),rgba(14,14,17,.55));
-  margin:0 auto;
-}
-/* artboard 标签：放在画板内部左上，避免被 sticky 顶栏遮挡 */
-.artboard-label{
-  position:absolute;top:0;left:0;
-  font-family:var(--mono);font-size:9px;letter-spacing:.18em;text-transform:uppercase;
-  color:var(--txt-dim);background:rgba(14,14,17,.9);padding:5px 10px;
-  line-height:1;white-space:nowrap;border-right:1px solid var(--line-soft);
-  border-bottom:1px solid var(--line-soft);z-index:3;
-}
-.dim{
-  font-family:var(--mono);font-size:9px;letter-spacing:.1em;color:var(--amber);
-  border:1px solid rgba(201,154,78,.34);padding:2px 7px;background:rgba(201,154,78,.07);
-}
+
 /* ---------- hero ---------- */
-.hero{padding:0 0 96px}
-.hero-inner{
-  display:grid;grid-template-columns:1.08fr .92fr;gap:56px;align-items:center;
-  padding:88px 52px 76px;
+.hero{padding:56px 0 44px;border-bottom:1px solid #111}
+.kicker{
+  font-size:11px;letter-spacing:.13em;text-transform:uppercase;color:#777;margin:0 0 18px;
 }
-.eyebrow{
-  display:inline-flex;align-items:center;gap:9px;
-  font-family:var(--mono);font-size:10px;letter-spacing:.16em;text-transform:uppercase;
-  color:var(--amber);border:1px solid rgba(201,154,78,.3);
-  padding:5px 11px;background:rgba(201,154,78,.06);
-}
-.eyebrow em{width:5px;height:5px;background:var(--sage);border-radius:50%;font-style:normal}
 h1{
-  font-family:var(--serif);font-weight:400;font-size:clamp(44px,5.4vw,76px);
-  line-height:1.02;letter-spacing:-.015em;margin:26px 0 0;
+  font-size:clamp(26px,4.4vw,40px);line-height:1.16;letter-spacing:-.022em;
+  font-weight:700;margin:0 0 16px;max-width:19em;
 }
-h1 em{font-style:italic;color:var(--crimson)}
-.lede{
-  margin:24px 0 0;font-size:17px;line-height:1.72;color:var(--txt-dim);max-width:46ch;font-weight:300;
+h1 em{font-style:normal;border-bottom:3px solid #111;padding-bottom:1px}
+.lede{font-size:14px;line-height:1.7;color:#333;max-width:54em;margin:0 0 26px}
+.lede b{color:#111}
+
+/* facts strip */
+.facts{display:flex;flex-wrap:wrap;gap:0;border-top:1px solid #e6e6e6;border-bottom:1px solid #e6e6e6;margin:0 0 30px}
+.fact{padding:12px 26px 12px 0;margin-right:26px;border-right:1px solid #e6e6e6;min-width:100px}
+.fact:last-child{border-right:0;margin-right:0;padding-right:0}
+.fact strong{display:block;font-size:17px;line-height:1.2;letter-spacing:-.01em}
+.fact span{display:block;font-size:10.5px;letter-spacing:.11em;text-transform:uppercase;color:#888;margin-top:4px}
+@media(max-width:560px){
+  .facts{gap:0;flex-direction:row;flex-wrap:wrap}
+  .fact{flex:1 1 50%;min-width:0;padding:10px 14px 10px 0;margin:0;border-right:1px solid #e6e6e6}
+  .fact:nth-child(2n){border-right:0;padding-right:0;padding-left:14px}
+  .fact:nth-child(n+3){border-top:1px solid #e6e6e6}
 }
-.lede b{color:var(--txt);font-weight:500}
-.install{
-  margin:34px 0 0;display:flex;align-items:stretch;
-  border:1px solid var(--line);background:var(--ink-2);max-width:520px;min-width:0;
+
+/* ---------- terminal ---------- */
+.term{
+  background:#0c0c0c;color:#d8d8d8;border-radius:0;
+  font-size:12px;line-height:1.75;
+  padding:0;overflow:hidden;border:1px solid #0c0c0c;
 }
-.install code{
-  font-family:var(--mono);font-size:12.5px;padding:15px 18px;color:var(--sage);
-  overflow-x:auto;white-space:nowrap;flex:1 1 auto;min-width:0;
+.term-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:7px 14px;border-bottom:1px solid #262626;
+  font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:#7d7d7d;
 }
-.install code::before{content:'$ ';color:var(--txt-dim)}
-.install button{
-  font-family:var(--mono);font-size:10px;letter-spacing:.1em;padding:0 18px;
-  background:transparent;border:0;border-left:1px solid var(--line);color:var(--txt-dim);
-  cursor:pointer;transition:color .2s,background .2s;
+.term-bar em{font-style:normal;color:#4d4d4d}
+.term-body{margin:0;padding:14px 16px 16px;overflow-x:auto;font:inherit;tab-size:2}
+.term-body .p{color:#6f6f6f}
+.term-body .c{color:#fff}
+.term-body .s{color:#9dc08b}
+.term-body .k{color:#c9a227}
+.term-body .m{color:#666}
+.term-body .cm{color:#5c5c5c}
+@media(max-width:560px){
+  .term-body{font-size:10.5px;padding:12px 12px 14px;white-space:pre-wrap;word-break:break-word;overflow-x:visible}
 }
-.install button:hover{color:var(--crimson);background:rgba(183,65,73,.08)}
-.stats{display:flex;gap:0;margin:38px 0 0;border-top:1px solid var(--line-soft);padding-top:24px}
-.stat{padding-right:30px;margin-right:30px;border-right:1px solid var(--line-soft)}
-.stat:last-child{border:0;margin:0;padding:0}
-.stat strong{
-  display:block;font-family:var(--serif);font-size:30px;line-height:1;color:var(--txt);font-weight:400;
+
+/* ---------- section shell ---------- */
+.sec{
+  display:grid;grid-template-columns:76px minmax(0,1fr);
+  gap:0 28px;padding:46px 0;border-bottom:1px solid #e6e6e6;
 }
-.stat span{
-  display:block;margin-top:7px;font-family:var(--mono);font-size:9px;
-  letter-spacing:.14em;text-transform:uppercase;color:var(--txt-dim);
+.sec-n{padding-top:4px;font-size:11px;letter-spacing:.1em;color:#aaa}
+.sec-b{min-width:0}
+.sec-b>h2{
+  font-size:16px;line-height:1.35;letter-spacing:-.008em;
+  margin:0 0 6px;font-weight:700;
 }
-/* ---------- editor mock ---------- */
-.mock{position:relative}
-.mock-canvas{
-  position:relative;border:1px solid var(--line);
-  background:var(--paper);padding:0;overflow:hidden;
-  box-shadow:0 28px 70px -28px rgba(0,0,0,.85),0 0 0 1px rgba(0,0,0,.4);
+.sub{font-size:12px;color:#777;margin:0 0 24px}
+.sub:last-child{margin-bottom:0}
+@media(max-width:720px){
+  .sec{grid-template-columns:minmax(0,1fr);gap:8px;padding:34px 0}
+  .sec-n{padding-top:0;font-size:10.5px}
 }
-.mock-bar{
-  display:flex;align-items:center;gap:8px;height:30px;padding:0 11px;
-  background:var(--paper-2);border-bottom:1px solid #d6d1c4;
-  font-family:var(--mono);font-size:8.5px;color:#7b7468;letter-spacing:.06em;
+
+/* ---------- definition list ---------- */
+.dl{display:grid;grid-template-columns:190px minmax(0,1fr);column-gap:0;margin:0}
+.dl dt{
+  font-weight:600;font-size:12.5px;
+  padding:13px 22px 13px 0;border-top:1px solid #ededed;
 }
-.mock-bar u{
-  margin-left:auto;text-decoration:none;background:#fff;border:1px solid #d6d1c4;
-  padding:1px 6px;color:#5f594e;
+.dl dd{
+  margin:0;color:#444;min-width:0;
+  padding:13px 0;border-top:1px solid #ededed;
 }
-.mock-body{position:relative;padding:0;background:#fff}
-.mock-sec{
-  position:relative;padding:26px 22px;background:#171717;color:#f4f2ec;
-}
-.mock-sec.select{outline:1.5px solid var(--crimson);outline-offset:-1.5px}
-.mock-sec .tag{
-  font-family:var(--mono);font-size:7.5px;letter-spacing:.2em;color:#e5b5a1;
-  text-transform:uppercase;font-weight:500;
-}
-.mock-sec h3{
-  font-family:Rockwell,var(--serif);font-size:26px;line-height:1.1;margin:7px 0 0;font-weight:400;
-  letter-spacing:-.01em;
-}
-.mock-sec p{font-size:8.5px;line-height:1.7;color:#cdc6b9;margin:8px 0 0;max-width:30ch}
-.mock-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;padding:12px;background:#f4f2ec}
-.mock-card{
-  background:#fff;border:1px solid #ded8ce;padding:8px;
-  text-align:center;font-family:var(--mono);font-size:6.5px;letter-spacing:.1em;color:#8b8478;
-}
-.mock-card i{display:block;height:22px;background:#171717;margin-bottom:6px}
-.handle{
-  position:absolute;width:6px;height:6px;background:#fff;border:1.5px solid var(--crimson);z-index:3;
-}
-.h-tl{top:-4px;left:-4px}.h-tr{top:-4px;right:-4px}
-.h-bl{bottom:-4px;left:-4px}.h-br{bottom:-4px;right:-4px}
-.mock-chip{
-  position:absolute;z-index:4;font-family:var(--mono);font-size:7px;letter-spacing:.06em;
-  background:var(--crimson);color:#fff;padding:2px 5px;white-space:nowrap;
-}
-.chip-id{top:-13px;left:0}
-.chip-dim{top:-13px;right:0;background:rgba(14,14,17,.92);border:1px solid rgba(244,242,236,.2)}
-/* 选中区块上方的标签会压住编辑器顶栏，单独上移并避让 */
-.mock-sec.select{padding-top:34px}
-.mock-sec.select .chip-id{top:-9px}
-.mock-sec.select .chip-dim{top:-9px}
-.mock-guides{position:absolute;inset:0;pointer-events:none;z-index:2}
-.mock-guides::before{
-  content:'';position:absolute;left:0;right:0;top:50%;height:5px;margin-top:-2.5px;
-  background:rgba(183,65,73,.09);border-top:1px dashed rgba(183,65,73,.5);
-}
-.mock-note{
-  margin:14px 0 0;font-family:var(--mono);font-size:9px;letter-spacing:.06em;color:var(--txt-dim);
-  display:flex;justify-content:space-between;
-}
-.mock-note b{color:var(--sage);font-weight:500}
-/* ---------- sections ---------- */
-.sect{padding:84px 0 0}
-.sect-head{display:flex;align-items:baseline;gap:16px;margin:0 0 34px}
-.sect-num{
-  font-family:var(--mono);font-size:10px;letter-spacing:.16em;color:var(--crimson);
-  border:1px solid rgba(183,65,73,.34);padding:3px 8px;flex:0 0 auto;
-}
-.sect-head h2{
-  font-family:var(--serif);font-weight:400;font-size:clamp(28px,3.2vw,40px);
-  margin:0;letter-spacing:-.01em;line-height:1.15;
-}
-.sect-head p{margin:0 0 0 auto;font-family:var(--mono);font-size:10px;color:var(--txt-dim);letter-spacing:.06em;text-align:right;max-width:26ch}
-/* problem */
-.two{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line-soft);border:1px solid var(--line-soft)}
-.pane{background:rgba(21,21,26,.7);padding:32px 30px;position:relative}
-.pane.dimmed{opacity:.62}
-.pane h4{
-  font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;
-  color:var(--txt-dim);margin:0 0 14px;font-weight:500;
-}
-.pane p{margin:0;font-size:14.5px;line-height:1.72;color:var(--txt-dim)}
-.pane p b{color:var(--txt);font-weight:500}
-.pane .verdict{
-  margin:20px 0 0;font-family:var(--mono);font-size:10px;letter-spacing:.1em;
-  color:var(--crimson);border-top:1px solid var(--line-soft);padding-top:14px;
-}
-.pane.ok{background:rgba(125,157,134,.055);border-left:2px solid var(--sage)}
-.pane.ok .verdict{color:var(--sage)}
-/* pipeline */
-.pipe{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border:1px solid var(--line-soft)}
-.pipe-step{padding:26px 22px;position:relative;border-right:1px solid var(--line-soft)}
-.pipe-step:last-child{border:0}
-.pipe-step em{
-  font-family:var(--mono);font-size:9px;letter-spacing:.16em;color:var(--amber);font-style:normal;
-  display:block;margin-bottom:12px;
-}
-.pipe-step strong{display:block;font-size:14.5px;font-weight:500;margin-bottom:8px}
-.pipe-step span{font-family:var(--mono);font-size:10px;color:var(--txt-dim);line-height:1.7;letter-spacing:.02em}
-.pipe-step::after{
-  content:'';position:absolute;right:-4px;top:50%;width:7px;height:7px;
-  border-top:1px solid var(--crimson);border-right:1px solid var(--crimson);
-  transform:translateY(-50%) rotate(45deg);background:var(--ink);z-index:2;
-}
-.pipe-step:last-child::after{display:none}
-/* capabilities */
-.caps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-.cap{
-  border:1px solid var(--line-soft);background:rgba(21,21,26,.62);
-  padding:22px 20px;position:relative;transition:border-color .25s,background .25s,transform .25s;
-}
-.cap:hover{border-color:rgba(183,65,73,.5);background:rgba(183,65,73,.05);transform:translateY(-2px)}
-.cap:hover::before,.cap:hover::after{
-  content:'';position:absolute;width:6px;height:6px;background:#fff;border:1.5px solid var(--crimson);
-}
-.cap:hover::before{top:-4px;left:-4px}
-.cap:hover::after{bottom:-4px;right:-4px}
-.cap-n{font-family:var(--mono);font-size:22px;color:var(--crimson);line-height:1;letter-spacing:-.02em}
-.cap h4{font-size:14.5px;font-weight:500;margin:12px 0 6px}
-.cap p{margin:0;font-size:12.5px;line-height:1.68;color:var(--txt-dim);font-family:var(--mono);letter-spacing:.01em}
-.cap small{
-  display:block;margin-top:12px;font-family:var(--mono);font-size:9px;letter-spacing:.1em;
-  color:var(--sage);text-transform:uppercase;
-}
-/* constraints */
-.trust{display:grid;grid-template-columns:.95fr 1.05fr;gap:1px;background:var(--line-soft);border:1px solid var(--line-soft)}
-.trust-l{background:rgba(21,21,26,.72);padding:34px 30px}
-.trust-l h3{font-family:var(--serif);font-size:27px;font-weight:400;margin:0 0 16px;line-height:1.2}
-.trust-l h3 em{font-style:italic;color:var(--crimson)}
-.trust-l p{margin:0 0 16px;font-size:14px;line-height:1.75;color:var(--txt-dim)}
-.trust-l p:last-child{margin:0}
-.trust-l code{
-  font-family:var(--mono);font-size:12px;background:rgba(183,65,73,.12);
-  border:1px solid rgba(183,65,73,.24);padding:1px 5px;color:#e0a3a7;
-}
-.trust-r{background:rgba(14,14,17,.6);padding:26px 30px}
-.lbl{font-family:var(--mono);font-size:9px;letter-spacing:.16em;text-transform:uppercase;color:var(--txt-dim);margin:0 0 12px}
-.snap-row{
-  display:grid;grid-template-columns:96px 1fr;gap:14px;align-items:baseline;
-  padding:10px 0;border-bottom:1px solid var(--line-soft);font-family:var(--mono);font-size:10.5px;
-}
-.snap-row:last-child{border:0}
-.snap-row b{color:var(--amber);font-weight:500;letter-spacing:.04em}
-.snap-row span{color:var(--txt-dim);letter-spacing:.01em;line-height:1.6}
-.preflight{margin:20px 0 0;padding-top:16px;border-top:1px solid var(--line-soft)}
-.preflight .lbl{color:var(--crimson)}
-.preflight ul{margin:8px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:6px}
-.preflight li{
-  font-family:var(--mono);font-size:9px;letter-spacing:.06em;color:var(--txt-dim);
-  border:1px solid var(--line);padding:3px 7px;
-}
-/* proof */
-.proof{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line-soft);border:1px solid var(--line-soft)}
-.proof-l{background:rgba(21,21,26,.7);padding:34px 30px}
-.proof-l .kicker{font-family:var(--mono);font-size:9px;letter-spacing:.16em;color:var(--amber);text-transform:uppercase}
-.proof-l h3{font-family:var(--serif);font-size:26px;font-weight:400;margin:12px 0 18px;line-height:1.22}
-.proof-l p{font-size:14px;line-height:1.75;color:var(--txt-dim);margin:0}
-.proof-l p+p{margin-top:14px}
-.proof-r{background:rgba(14,14,17,.55);padding:26px 30px}
-.measure{display:flex;justify-content:space-between;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--line-soft);font-family:var(--mono);font-size:11px}
-.measure:last-child{border:0}
-.measure span{color:var(--txt-dim);letter-spacing:.04em}
-.measure b{color:var(--sage);font-weight:500}
-.pages-built{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 0}
-.pages-built i{
-  font-family:var(--mono);font-size:9px;font-style:normal;letter-spacing:.06em;
-  border:1px solid var(--line);padding:4px 8px;color:var(--txt-dim);
-}
-/* quickstart */
-.steps{border:1px solid var(--line-soft);counter-reset:s}
-.step{
-  display:grid;grid-template-columns:44px minmax(0,1fr);gap:18px;
-  padding:20px 24px;border-bottom:1px solid var(--line-soft);align-items:start;
-}
-.step:last-child{border:0}
-.step::before{
-  counter-increment:s;content:'0' counter(s);
-  font-family:var(--mono);font-size:11px;color:var(--crimson);letter-spacing:.08em;padding-top:2px;
-}
-.step b{display:block;font-size:14.5px;font-weight:500;margin-bottom:6px}
-.step code{
-  font-family:var(--mono);font-size:11.5px;color:var(--sage);
-  display:block;background:rgba(0,0,0,.34);border-left:2px solid rgba(125,157,134,.4);
-  padding:8px 12px;margin-top:8px;overflow-x:auto;white-space:pre-wrap;
-  word-break:break-word;max-width:100%;
-}
-.step em{font-style:normal;font-size:12.5px;color:var(--txt-dim);font-family:var(--mono)}
-/* notfor */
-.notfor{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
-.nf{border-left:2px solid rgba(183,65,73,.5);background:rgba(183,65,73,.04);padding:18px 20px}
-.nf b{display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:#d98086;margin-bottom:7px;font-weight:500}
-.nf p{margin:0;font-size:13px;line-height:1.7;color:var(--txt-dim)}
-/* footer */
-footer{
-  margin-top:96px;border-top:1px solid var(--line);background:rgba(10,10,12,.7);
-  padding:44px 0 52px;
-}
-.foot{display:flex;justify-content:space-between;align-items:flex-end;gap:30px;flex-wrap:wrap}
-.foot-l .mark{margin-bottom:14px}
-.foot-l p{margin:0;font-family:var(--mono);font-size:10.5px;color:var(--txt-dim);letter-spacing:.04em}
-.foot-r{display:flex;gap:22px;font-family:var(--mono);font-size:11px;letter-spacing:.06em}
-.foot-r a{color:var(--txt-dim);text-decoration:none;transition:color .2s}
-.foot-r a:hover{color:var(--crimson)}
-/* reveal */
-/* reveal：仅在 JS 可用时才隐藏，避免脚本失效导致整页不可见 */
-.rise{transition:opacity .8s cubic-bezier(.16,1,.3,1),transform .8s cubic-bezier(.16,1,.3,1)}
-html.js .rise{opacity:0;transform:translateY(22px)}
-html.js .rise.in{opacity:1;transform:none}
-@media(prefers-reduced-motion:reduce){
-  html.js .rise{opacity:1;transform:none;transition:none}
-  html{scroll-behavior:auto}
-}
-/* responsive */
-@media(max-width:1000px){
-  .hero-inner{grid-template-columns:1fr;gap:44px;padding:64px 34px 56px}
-  .mock{max-width:420px}
-  .caps,.pipe{grid-template-columns:1fr 1fr}
-  .pipe-step:nth-child(2){border-right:0}
-  .pipe-step:nth-child(3)::after{display:none}
-  .two,.trust,.proof{grid-template-columns:1fr}
-  .sect-head p{display:none}
-  .topbar{padding:12px 22px}
-  .topbar nav{display:none}
-  .wrap{padding:0 22px}
-}
+.dl dt:first-of-type,.dl dd:first-of-type{border-top:0;padding-top:0}
+.dl dt small{display:block;font-weight:400;color:#999;font-size:11px;letter-spacing:.02em;margin-top:2px}
+.dl dd b{color:#111}
 @media(max-width:640px){
-  :root{--ruler:22px}
-  body{padding-left:0;padding-top:0}
-  .ruler-top,.ruler-left{display:none}
-  .topbar{top:0}
-  .caps,.pipe,.notfor{grid-template-columns:1fr}
-  .pipe-step{border-right:0}
-  .pipe-step::after{display:none}
-  .hero-inner{padding:44px 20px 40px}
-  .mock{max-width:100%}
-  .mock-sec h3{font-size:22px}
-  .stats{flex-wrap:wrap;gap:18px}
-  .stat{border:0;margin:0;padding:0;flex:0 0 40%}
-  h1{font-size:clamp(34px,9.6vw,50px)}
-  .install{flex-direction:column;max-width:100%}
-  .install code{font-size:11px;padding:12px 14px;white-space:pre-wrap;word-break:break-word}
-  .install button{padding:10px;border-left:0;border-top:1px solid var(--line)}
-  .wrap{padding:0 18px}
-  .sect{padding:60px 0 0}
-  .artboard{margin:0}
-  /* 移动端去掉标尺留白后，artboard 标签不再需要负偏移 */
-  .artboard-label{left:14px}
-  .trust-l,.trust-r,.proof-l,.proof-r{padding:26px 20px}
-  .pane{padding:26px 20px}
-  .snap-row{grid-template-columns:1fr;gap:3px}
-  .measure{font-size:10px}
-  .foot-r{flex-wrap:wrap;gap:14px}
+  .dl{grid-template-columns:minmax(0,1fr)}
+  .dl dt{padding:0;border-top:0}
+  .dl dt:not(:first-of-type){padding-top:14px;border-top:1px solid #ededed}
+  .dl dd{padding:4px 0 14px;border-top:0}
+  .dl dd:first-of-type{padding-top:4px}
+}
+
+/* ---------- table ---------- */
+.tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.tbl th{
+  text-align:left;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
+  color:#888;font-weight:400;padding:0 12px 7px 0;border-bottom:1px solid #111;white-space:nowrap;
+}
+.tbl td{padding:8px 12px 8px 0;border-bottom:1px solid #f0f0f0;vertical-align:top}
+.tbl td:last-child,.tbl th:last-child{padding-right:0}
+.tbl tr:last-child td{border-bottom:0}
+.tbl .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;width:1%;font-weight:600}
+.tbl .nm{font-weight:600;white-space:nowrap}
+.tbl .ns{color:#999;font-size:11.5px;white-space:nowrap}
+.tbl tfoot td{border-top:1px solid #111;border-bottom:0;padding-top:9px;font-weight:700}
+.tbl tfoot td.num{font-weight:700}
+@media(max-width:720px){
+  .tbl .ns{white-space:normal;word-break:break-word}
+  .tbl td,.tbl th{padding-right:9px}
+}
+
+/* ---------- numbered steps ---------- */
+.steps{counter-reset:s;margin:0;padding:0;list-style:none}
+.steps>li{
+  counter-increment:s;
+  display:grid;grid-template-columns:26px minmax(0,1fr);gap:0 14px;
+  padding:14px 0;border-top:1px solid #ededed;
+}
+.steps>li:first-child{border-top:0;padding-top:0}
+.steps>li::before{
+  content:counter(s,decimal-leading-zero);
+  font-size:11px;color:#bbb;padding-top:2px;
+}
+.steps b{display:block;font-size:12.5px;margin-bottom:3px}
+.steps p{color:#444;margin:0 0 8px}
+.pre{
+  display:block;background:#f5f5f5;border-left:2px solid #111;
+  padding:9px 12px;margin:8px 0 0;
+  white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;
+  max-width:100%;min-width:0;font-size:11.5px;line-height:1.65;border-radius:0;
+}
+
+/* ---------- notes / limits ---------- */
+.notes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 32px}
+.notes>div{padding:13px 0;border-top:1px solid #ededed;min-width:0}
+.notes>div:nth-child(-n+2){border-top:0;padding-top:0}
+.notes b{display:block;font-size:12.5px;margin-bottom:3px}
+.notes p{margin:0;color:#555;font-size:12.5px}
+@media(max-width:720px){
+  .notes{grid-template-columns:minmax(0,1fr)}
+  .notes>div:nth-child(2){border-top:1px solid #ededed;padding-top:13px}
+}
+
+/* ---------- measure list ---------- */
+.meas{margin:0;padding:0;list-style:none;border-left:1px solid #e6e6e6;padding-left:18px}
+.meas li{display:flex;justify-content:space-between;gap:14px;padding:5px 0;font-size:12.5px;min-width:0}
+.meas li span{color:#555;min-width:0}
+.meas li b{font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* ---------- footer ---------- */
+.foot{padding:26px 0 44px;display:flex;flex-wrap:wrap;gap:14px 26px;justify-content:space-between;align-items:flex-start}
+.foot p{margin:0;font-size:11.5px;color:#888}
+.foot-l{display:flex;flex-direction:column;gap:7px}
+.foot-r{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:12px;color:#555}
+@media(max-width:560px){
+  .foot{flex-direction:column}
+}
+
+/* ---------- reveal: only when JS is available ---------- */
+html.js .rise{opacity:0;transform:translateY(6px)}
+html.js .rise.in{opacity:1;transform:none;transition:opacity .45s ease,transform .45s ease}
+@media(prefers-reduced-motion:reduce){
+  html.js .rise{opacity:1;transform:none}
 }
 </style>
 </head>
 <body>
-<div class="grid-bg"></div>
-<div class="grain"></div>
 
-<div class="ruler-top" aria-hidden="true">
-  <span>0</span><span>120</span><span>240</span><span>360</span><span>480</span>
-  <span>600</span><span>720</span><span>840</span><span>960</span><span>1080</span><span>1200</span>
+<div class="top">
+  <div class="top-in">
+    <a class="brand" href="#top"><i></i><b>WIX&#8209;STUDIO</b><span>MCP</span></a>
+    <nav class="nav">
+      <a href="#why">Why</a>
+      <a href="#how">How</a>
+      <a href="#tools">Tools</a>
+      <a href="#safety">Safety</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/dae2321/WIX-Studio-MCP" target="_blank" rel="noopener">GitHub&nbsp;↗</a>
+    </nav>
+  </div>
 </div>
-<div class="ruler-left" aria-hidden="true"></div>
-
-<header class="topbar">
-  <a class="mark" href="#top"><i></i><b>WIX-STUDIO</b>&nbsp;MCP</a>
-  <nav>
-    <a href="#why">Why</a>
-    <a href="#how">How</a>
-    <a href="#capabilities">Tools</a>
-    <a href="#safety">Safety</a>
-    <a href="#start">Install</a>
-  </nav>
-  <a class="gh" href="https://github.com/dae2321/WIX-Studio-MCP" target="_blank" rel="noopener">
-    GitHub ↗
-  </a>
-</header>
 
 <main id="top">
 
-  <!-- ============ HERO ============ -->
-  <section class="hero wrap">
-    <div class="artboard">
-      <span class="artboard-label">Section 01 &nbsp;/&nbsp; Hero</span>
-      <div class="hero-inner">
-        <div>
-          <span class="eyebrow"><em></em>Open source MCP server &middot; MIT</span>
-          <h1>Your Wix Studio editor,<br><em>as an API.</em></h1>
-          <p class="lede">
-            119 tools that read and write real pages, sections, responsive layout,
-            breakpoints and CSS. It drives the editor's own internal
-            <b>documentServices</b> API over Chrome DevTools Protocol &mdash; the same
-            surface Wix Studio itself uses.
-          </p>
-          <div class="install">
-            <code id="cmd">git clone https://github.com/dae2321/WIX-Studio-MCP.git</code>
-            <button id="copy" type="button">COPY</button>
-          </div>
-          <div class="stats">
-            <div class="stat"><strong>119</strong><span>MCP tools</span></div>
-            <div class="stat"><strong>v1.6.0</strong><span>Release</span></div>
-            <div class="stat"><strong>89</strong><span>Editor tools</span></div>
-            <div class="stat"><strong>MIT</strong><span>License</span></div>
-          </div>
-        </div>
+  <!-- ============ 01 · OVERVIEW ============ -->
+  <section class="wrap hero">
+    <p class="kicker">Open-source MCP server &middot; MIT &middot; Node&nbsp;18+</p>
+    <h1>Your Wix Studio editor, <em>as an API</em>.</h1>
+    <p class="lede">
+      132 MCP tools that read and write real pages, sections, responsive layout,
+      breakpoints and CSS. The server attaches to a browser you are already signed
+      in to, then calls the editor's own internal <b>documentServices</b> API over
+      Chrome DevTools Protocol &mdash; the same surface the Studio UI uses when you
+      drag a section.
+    </p>
 
-        <div class="mock">
-          <div class="mock-canvas">
-            <div class="mock-bar">
-              Home &nbsp;·&nbsp; 自動儲存已啟用
-              <u>1280px</u><u>100%</u>
-            </div>
-            <div class="mock-body">
-              <div class="mock-sec select">
-                <span class="handle h-tl"></span><span class="handle h-tr"></span>
-                <span class="handle h-bl"></span><span class="handle h-br"></span>
-                <span class="mock-chip chip-id">comp-mpe12ctc</span>
-                <span class="mock-chip chip-dim">1265 × 528</span>
-                <div class="tag">Special edition / Student film</div>
-                <h3>From Classroom<br>to Screen.</h3>
-                <p>How ONE MORE HAND brings student creativity beyond the classroom.</p>
-                <div class="mock-guides"></div>
-              </div>
-              <div class="mock-cards">
-                <div class="mock-card"><i></i>FEATURE</div>
-                <div class="mock-card"><i></i>OPINION</div>
-                <div class="mock-card"><i></i>VIDEO</div>
-              </div>
-            </div>
-          </div>
-          <div class="mock-note">
-            <span>section.background → <b>#171717</b></span>
-            <span>3 cols · 332px</span>
-          </div>
-        </div>
-      </div>
+    <div class="facts">
+      <div class="fact"><strong>132</strong><span>MCP tools</span></div>
+      <div class="fact"><strong>89</strong><span>In server.js</span></div>
+      <div class="fact"><strong>38</strong><span>Content pipeline</span></div>
+      <div class="fact"><strong>5</strong><span>Official channel</span></div>
+    </div>
+
+    <div class="term">
+      <div class="term-bar"><span>Terminal &mdash; real output</span><em>mcp/</em></div>
+<pre class="term-body"><span class="p">$</span> <span class="c">node cli.mjs list</span>
+<span class="m">{</span>
+  <span class="k">"count"</span><span class="m">:</span> <span class="s">132</span><span class="m">,</span>
+  <span class="k">"tools"</span><span class="m">:</span> <span class="m">[</span> <span class="s">"wix_status"</span><span class="m">,</span> <span class="s">"wix_list_pages"</span><span class="m">,</span> <span class="s">"wix_update_responsive_layout"</span><span class="m">,</span> <span class="cm">…</span> <span class="m">]</span>
+<span class="m">}</span>
+
+<span class="p">$</span> <span class="c">wix_status</span>
+<span class="m">{</span>
+  <span class="k">"cdp"</span><span class="m">:</span> <span class="s">"http://127.0.0.1:9222"</span><span class="m">,</span>
+  <span class="k">"editorUrl"</span><span class="m">:</span> <span class="s">"https://…editor.wix.com/studio/&lt;site&gt;"</span><span class="m">,</span>
+  <span class="k">"frameUrl"</span><span class="m">:</span> <span class="s">"https://…editor.wix.com/studio/&lt;site&gt;"</span><span class="m">,</span>
+  <span class="k">"url"</span><span class="m">:</span> <span class="s">"https://…editor.wix.com/studio/&lt;site&gt;"</span><span class="m">,</span>
+  <span class="k">"loaded"</span><span class="m">:</span> <span class="s">true</span><span class="m">,</span>
+  <span class="k">"currentPageId"</span><span class="m">:</span> <span class="s">"&lt;page-id&gt;"</span><span class="m">,</span>
+  <span class="k">"pageCount"</span><span class="m">:</span> <span class="s">5</span><span class="m">,</span>
+  <span class="k">"lastSave"</span><span class="m">:</span> <span class="cm">null</span>
+<span class="m">}</span></pre>
     </div>
   </section>
 
-  <!-- ============ WHY ============ -->
-  <section class="sect wrap" id="why">
-    <div class="sect-head rise">
-      <span class="sect-num">02</span>
-      <h2>The gap nobody filled</h2>
-      <p>Official MCP can touch data. It cannot touch layout.</p>
-    </div>
-    <div class="two rise">
-      <div class="pane dimmed">
-        <h4>Wix official MCP</h4>
-        <p>
+  <!-- ============ 02 · WHY ============ -->
+  <section class="sec wrap" id="why">
+    <div class="sec-n rise">01</div>
+    <div class="sec-b rise">
+      <h2>The gap</h2>
+      <p class="sub">Wix's official MCP can touch data. It cannot touch layout.</p>
+      <dl class="dl">
+        <dt>Wix official MCP</dt>
+        <dd>
           Reads and writes CMS collections, stores, media and site metadata.
-          Genuinely useful &mdash; until you need to move a section, change a
-          breakpoint, or restyle a heading.
-        </p>
-        <div class="verdict">→ No page structure. No layout. No CSS.</div>
-      </div>
-      <div class="pane dimmed">
-        <h4>Wix Studio editor</h4>
-        <p>
-          Can change everything visually, and stores it all as structured data
-          inside the editor. But there is no public API to reach that data
-          from outside.
-        </p>
-        <div class="verdict">→ Capable, but locked behind a GUI.</div>
-      </div>
-    </div>
-    <div class="two rise" style="margin-top:14px;grid-template-columns:1fr">
-      <div class="pane ok">
-        <h4>This project</h4>
-        <p>
-          Attaches to a running Edge instance over CDP, finds the editor's render
-          frame, and calls <b>window.documentServices</b> directly &mdash; the internal
-          API the Studio UI calls when you drag a section or click a color swatch.
-          Structured reads. Structured writes. No screen scraping.
-        </p>
-        <div class="verdict">→ Real layout writes, from your agent.</div>
-      </div>
+          Useful until you need to move a section, change a breakpoint, or
+          restyle a heading. There is no tool for page structure, layout or CSS.
+        </dd>
+        <dt>Wix Studio editor</dt>
+        <dd>
+          Can change all of that visually, and stores it as structured data
+          inside the editor &mdash; but publishes no public API to reach that
+          data from outside.
+        </dd>
+        <dt>This project</dt>
+        <dd>
+          Connects over CDP, finds the editor's render frame, waits for
+          <code>documentServices</code>, and calls it directly. Structured
+          reads and structured writes &mdash; no selector hunting, no pixel
+          clicking. The official tools are aggregated into the same process,
+          so one MCP client sees both channels.
+        </dd>
+      </dl>
     </div>
   </section>
 
-  <!-- ============ HOW ============ -->
-  <section class="sect wrap" id="how">
-    <div class="sect-head rise">
-      <span class="sect-num">03</span>
-      <h2>Four hops, no automation guesswork</h2>
-      <p>No Playwright selectors. No pixel clicking.</p>
-    </div>
-    <div class="pipe rise">
-      <div class="pipe-step">
-        <em>01</em>
-        <strong>Edge, logged in</strong>
-        <span>You sign in to Wix once. Session cookies stay in your browser.</span>
-      </div>
-      <div class="pipe-step">
-        <em>02</em>
-        <strong>CDP :9222</strong>
-        <span>Chromium remote debugging. Local socket, nothing exposed.</span>
-      </div>
-      <div class="pipe-step">
-        <em>03</em>
-        <strong>documentServices</strong>
-        <span>Located inside the editor render frame, waited for readiness.</span>
-      </div>
-      <div class="pipe-step">
-        <em>04</em>
-        <strong>Your agent</strong>
-        <span>Claude, Cursor, or any MCP client. Plain tool calls.</span>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============ CAPABILITIES ============ -->
-  <section class="sect wrap" id="capabilities">
-    <div class="sect-head rise">
-      <span class="sect-num">04</span>
-      <h2>119 tools, grouped</h2>
-      <p>89 editor-channel &middot; 30 aggregated official</p>
-    </div>
-    <div class="caps rise">
-      <div class="cap">
-        <div class="cap-n">08</div>
-        <h4>Pages</h4>
-        <p>Create, duplicate, rename, delete, re-slug, set SEO, navigate.</p>
-        <small>pages.*</small>
-      </div>
-      <div class="cap">
-        <div class="cap-n">07</div>
-        <h4>Sections</h4>
-        <p>Insert after, reorder, hide, re-index grid rows to stop overlap.</p>
-        <small>responsiveLayout</small>
-      </div>
-      <div class="cap">
-        <div class="cap-n">11</div>
-        <h4>Components</h4>
-        <p>Set text, swap images, wire links, move between containers, delete.</p>
-        <small>components.*</small>
-      </div>
-      <div class="cap">
-        <div class="cap-n">12</div>
-        <h4>Responsive layout</h4>
-        <p>The only write path that actually moves things: margins, size, align.</p>
-        <small>SingleLayoutData</small>
-      </div>
-      <div class="cap">
-        <div class="cap-n">06</div>
-        <h4>Breakpoints</h4>
-        <p>Desktop / tablet / mobile read and write, with pin handling.</p>
-        <small>scopedLayouts</small>
-      </div>
-      <div class="cap">
-        <div class="cap-n">14</div>
-        <h4>CSS &amp; styles</h4>
-        <p>global.css read/write, selector planning, impact preview, theme colors.</p>
-        <small>global.css</small>
-      </div>
-      <div class="cap">
-        <div class="cap-n">09</div>
-        <h4>Velo code</h4>
-        <p>File tree, search, surgical replace with diff, backup and restore.</p>
-        <small>wixCode.fileSystem</small>
-      </div>
-      <div class="cap">
-        <div class="cap-n">12</div>
-        <h4>Diagnostics</h4>
-        <p>Section audit, overlap detection, baseline diff, measurement, snapshots.</p>
-        <small>measure / baseline</small>
-      </div>
-      <div class="cap">
-        <div class="cap-n">30</div>
-        <h4>Official channel</h4>
-        <p>CMS, media and REST aggregated in-process with self-managed OAuth.</p>
-        <small>mcp.wix.com</small>
-      </div>
+  <!-- ============ 03 · HOW ============ -->
+  <section class="sec wrap" id="how">
+    <div class="sec-n rise">02</div>
+    <div class="sec-b rise">
+      <h2>Four hops</h2>
+      <p class="sub">No Playwright selectors. No screenshot OCR.</p>
+      <ol class="steps">
+        <li>
+          <div>
+            <b>Edge, already signed in</b>
+            <p>You log in to Wix once, by hand. Session cookies stay in your own browser profile; nothing is exported.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <b>CDP on 127.0.0.1:9222</b>
+            <p>Chromium remote debugging on a loopback socket. Override with <code>WIX_CDP_URL</code> if you use another port.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <b>documentServices, located and awaited</b>
+            <p>The server walks the editor's frames until it finds the render frame where <code>didLoadDocumentServices === true</code>, then reuses it.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <b>Your MCP client</b>
+            <p>Claude Desktop, Cursor, or anything that speaks MCP over stdio. 132 tools appear under one server.</p>
+          </div>
+        </li>
+      </ol>
     </div>
   </section>
 
-  <!-- ============ SAFETY ============ -->
-  <section class="sect wrap" id="safety">
-    <div class="sect-head rise">
-      <span class="sect-num">05</span>
-      <h2>Built for a tool with no undo</h2>
-      <p>Measured, not assumed.</p>
-    </div>
-    <div class="trust rise">
-      <div class="trust-l">
-        <h3>Every layout write <em>skips</em> the undo stack.</h3>
-        <p>
-          This is not a design choice &mdash; it is what the editor does. After
-          <code>responsiveLayout.update</code> or <code>style.update</code>,
-          <code>history.canUndo()</code> still returns <code>false</code>. Snapshot IDs
-          increment, but that snapshot cannot be rolled back.
-        </p>
-        <p>
-          So every write tool snapshots the full prior state to disk first and returns
-          a <code>backupFile</code>. Restore is one call, and it verifies field-by-field
-          instead of trusting a success message.
-        </p>
-        <p>
-          Publishing is gated behind a preflight as well: hidden sections, zero-height
-          blocks, real text overlap, typography drift, canvas mismatch and height drift
-          all block the publish until you force it.
-        </p>
-      </div>
-      <div class="trust-r">
-        <p class="lbl">Snapshot kinds</p>
-        <div class="snap-row"><b>layout</b><span>margins, size, align, hide, insert, reorder, move, delete</span></div>
-        <div class="snap-row"><b>style</b><span>component style, text style, button $st-css</span></div>
-        <div class="snap-row"><b>style+design</b><span>section background color and media together</span></div>
-        <div class="snap-row"><b>theme</b><span>full theme color map</span></div>
-        <div class="snap-row"><b>pageBg</b><span>page background references</span></div>
-        <div class="preflight">
-          <p class="lbl">Publish preflight</p>
-          <ul>
-            <li>hidden_section</li><li>zero_height</li><li>text_overlap</li>
-            <li>typography_drift</li><li>canvas_mismatch</li><li>height_drift</li>
-          </ul>
-        </div>
-      </div>
+  <!-- ============ 04 · TOOLS ============ -->
+  <section class="sec wrap" id="tools">
+    <div class="sec-n rise">03</div>
+    <div class="sec-b rise">
+      <h2>132 tools, by area</h2>
+      <p class="sub">
+        89 declared in <code>server.js</code> &middot; 38 in <code>lib/</code>
+        (content pipeline, diagnostics, workflows) &middot; 5 on the official channel.
+      </p>
+      <table class="tbl">
+        <thead>
+          <tr><th>Area</th><th>Namespace</th><th class="num">Tools</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="nm">Pages &amp; site</td><td class="ns">pages, sites, menu</td><td class="num">17</td></tr>
+          <tr><td class="nm">Sections &amp; grids</td><td class="ns">sections, reindex</td><td class="num">9</td></tr>
+          <tr><td class="nm">Components &amp; text</td><td class="ns">components, rich text</td><td class="num">20</td></tr>
+          <tr><td class="nm">Responsive layout</td><td class="ns">responsiveLayout</td><td class="num">7</td></tr>
+          <tr><td class="nm">Breakpoints &amp; styles</td><td class="ns">scopedLayouts, style</td><td class="num">13</td></tr>
+          <tr><td class="nm">CSS</td><td class="ns">global.css, blocks</td><td class="num">7</td></tr>
+          <tr><td class="nm">Velo code</td><td class="ns">wixCode.fileSystem</td><td class="num">10</td></tr>
+          <tr><td class="nm">Diagnostics</td><td class="ns">audit, baseline, shots</td><td class="num">16</td></tr>
+          <tr><td class="nm">Editor UI hooks</td><td class="ns">panels, overlays</td><td class="num">6</td></tr>
+          <tr><td class="nm">Content pipeline</td><td class="ns">blueprint, native, CMS</td><td class="num">20</td></tr>
+          <tr><td class="nm">Official channel</td><td class="ns">auth, official_call</td><td class="num">5</td></tr>
+          <tr><td class="nm">Save &amp; publish</td><td class="ns">save, publish</td><td class="num">2</td></tr>
+        </tbody>
+        <tfoot>
+          <tr><td>Total</td><td class="ns">counted from <code>cli.mjs list</code></td><td class="num">132</td></tr>
+        </tfoot>
+      </table>
     </div>
   </section>
 
-  <!-- ============ PROOF ============ -->
-  <section class="sect wrap" id="proof">
-    <div class="sect-head rise">
-      <span class="sect-num">06</span>
-      <h2>Field notes, not benchmarks</h2>
-      <p>One 5-page site, built end to end.</p>
-    </div>
-    <div class="proof rise">
-      <div class="proof-l">
-        <span class="kicker">Case study</span>
-        <h3>A student-media site, five pages, from an HTML prototype.</h3>
-        <p>
-          Rebuilt a static editorial layout as native Wix Studio structure: a hero,
-          an intro block, a three-card story grid and a spotlight band &mdash; then
-          duplicated the skeleton into Feature, Opinion, Video and About, and rewrote
-          each article body in place.
-        </p>
-        <p>
-          No HTML embed shortcuts. Every block is a real section with real grid
-          children, so the client can keep editing it in the editor afterwards.
-        </p>
-        <div class="pages-built">
-          <i>Home</i><i>Feature</i><i>Opinion</i><i>Video</i><i>About Us</i>
-        </div>
-      </div>
-      <div class="proof-r">
-        <p class="lbl">Measured on a 1265px canvas</p>
-        <div class="measure"><span>Home · hero</span><b>528 px</b></div>
-        <div class="measure"><span>Home · intro</span><b>287 px</b></div>
-        <div class="measure"><span>Home · story grid</span><b>483 px</b></div>
-        <div class="measure"><span>Home · spotlight</span><b>432 px</b></div>
-        <div class="measure"><span>Three-card columns</span><b>332 / 332 / 332</b></div>
-        <div class="measure"><span>Mobile canvas</span><b>375 px · pad 24</b></div>
-        <div class="measure"><span>Nav items generated</span><b>5 / 5</b></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============ START ============ -->
-  <section class="sect wrap" id="start">
-    <div class="sect-head rise">
-      <span class="sect-num">07</span>
-      <h2>Running in about a minute</h2>
-      <p>Node 18+. Edge. A Wix Studio site.</p>
-    </div>
-    <div class="steps rise">
-      <div class="step">
-        <div>
-          <b>Clone and install</b>
-          <em>The MCP server has three runtime dependencies.</em>
-          <code>git clone https://github.com/dae2321/WIX-Studio-MCP.git &amp;&amp; cd WIX-Studio-MCP/mcp &amp;&amp; npm install</code>
-        </div>
-      </div>
-      <div class="step">
-        <div>
-          <b>Start a debuggable Edge</b>
-          <em>Isolated profile, remote debugging on 9222. Log in to Wix here once.</em>
-          <code>.\start-edge.ps1</code>
-        </div>
-      </div>
-      <div class="step">
-        <div>
-          <b>Register the MCP server</b>
-          <em>Any MCP client &mdash; Claude Desktop, Cursor, or your own.</em>
-          <code>{ "mcpServers": { "wix-studio": { "command": "node", "args": ["/path/to/mcp/server.js"] } } }</code>
-        </div>
-      </div>
-      <div class="step">
-        <div>
-          <b>Ask for the state</b>
-          <em>If this returns loaded:true and a page count, you are connected.</em>
-          <code>wix_status</code>
-        </div>
-      </div>
+  <!-- ============ 05 · SAFETY ============ -->
+  <section class="sec wrap" id="safety">
+    <div class="sec-n rise">04</div>
+    <div class="sec-b rise">
+      <h2>Built for an editor with no undo</h2>
+      <p class="sub">
+        Layout writes skip the undo stack. That is the editor's behaviour, not a
+        choice &mdash; so the server compensates on disk.
+      </p>
+      <dl class="dl">
+        <dt>Snapshot first<small>every write</small></dt>
+        <dd>
+          After <code>responsiveLayout.update</code> or a style update,
+          <code>history.canUndo()</code> still returns <code>false</code>.
+          So each write tool saves the full prior state and returns a
+          <code>backupFile</code>; restore is one call, and it verifies
+          field-by-field instead of trusting a success message.
+        </dd>
+        <dt>What gets snapshotted<small>5 kinds</small></dt>
+        <dd>
+          <b>layout</b> &mdash; margins, size, align, hide, insert, reorder, move, delete.
+          <b>style</b> &mdash; component and text style, button CSS.
+          <b>style+design</b> &mdash; section background colour and media together.
+          <b>theme</b> &mdash; the full colour map.
+          <b>pageBg</b> &mdash; page background references.
+        </dd>
+        <dt>Publish preflight<small>6 checks</small></dt>
+        <dd>
+          Publishing is blocked while any of these fail:
+          <code>hidden_section</code>, <code>zero_height</code>,
+          <code>text_overlap</code>, <code>typography_drift</code>,
+          <code>canvas_mismatch</code>, <code>height_drift</code>.
+          You can force past it, but not by accident.
+        </dd>
+      </dl>
     </div>
   </section>
 
-  <!-- ============ NOT FOR ============ -->
-  <section class="sect wrap">
-    <div class="sect-head rise">
-      <span class="sect-num">08</span>
+  <!-- ============ 06 · PROOF ============ -->
+  <section class="sec wrap" id="proof">
+    <div class="sec-n rise">05</div>
+    <div class="sec-b rise">
+      <h2>Field notes</h2>
+      <p class="sub">One five-page site, rebuilt end to end from an HTML prototype.</p>
+      <p>
+        A static editorial layout was rebuilt as native Wix Studio structure: a
+        hero, an intro block, a three-card story grid and a spotlight band. The
+        skeleton was then duplicated into Feature, Opinion, Video and About, and
+        each article body rewritten in place. No HTML embed shortcuts &mdash;
+        every block is a real section with real grid children, so the site owner
+        can keep editing it afterwards.
+      </p>
+      <ul class="meas">
+        <li><span>Home &middot; hero</span><b>528 px</b></li>
+        <li><span>Home &middot; intro</span><b>287 px</b></li>
+        <li><span>Home &middot; story grid</span><b>483 px</b></li>
+        <li><span>Home &middot; spotlight</span><b>432 px</b></li>
+        <li><span>Three-card columns</span><b>332 / 332 / 332</b></li>
+        <li><span>Mobile canvas</span><b>375 px &middot; pad 24</b></li>
+        <li><span>Nav items generated</span><b>5 / 5</b></li>
+        <li><span>Measured on</span><b>1265 px canvas</b></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ============ 07 · INSTALL ============ -->
+  <section class="sec wrap" id="install">
+    <div class="sec-n rise">06</div>
+    <div class="sec-b rise">
+      <h2>Install</h2>
+      <p class="sub">Node 18+, a Chromium browser, and a Wix Studio site.</p>
+      <ol class="steps">
+        <li>
+          <div>
+            <b>Clone and install</b>
+            <p>Three runtime dependencies.</p>
+            <code class="pre">git clone https://github.com/dae2321/WIX-Studio-MCP.git
+cd WIX-Studio-MCP/mcp
+npm install</code>
+          </div>
+        </li>
+        <li>
+          <div>
+            <b>Start a debuggable browser</b>
+            <p>Dedicated profile, remote debugging on 9222, then sign in to Wix in that window once.</p>
+            <code class="pre">.\start-edge.ps1</code>
+          </div>
+        </li>
+        <li>
+          <div>
+            <b>Register the server</b>
+            <p>Any MCP client. Point <code>command</code> at your Node binary.</p>
+            <code class="pre">{ "mcpServers": { "wix-studio": {
+  "command": "node",
+  "args": ["/path/to/mcp/server.js"]
+} } }</code>
+          </div>
+        </li>
+        <li>
+          <div>
+            <b>Ask for the state</b>
+            <p>If this returns <code>loaded: true</code> and a page count, you are connected.</p>
+            <code class="pre">wix_status</code>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ============ 08 · LIMITS ============ -->
+  <section class="sec wrap" id="limits">
+    <div class="sec-n rise">07</div>
+    <div class="sec-b rise">
       <h2>Where this stops working</h2>
-      <p>Read before you file an issue.</p>
-    </div>
-    <div class="notfor rise">
-      <div class="nf">
-        <b>Studio 1 only</b>
-        <p>Wix Studio Two uses a different architecture. This targets the Studio 1 editor and will not drive Studio Two sites.</p>
-      </div>
-      <div class="nf">
-        <b>Requires a logged-in browser</b>
-        <p>There is no headless mode and no server-side credential. It attaches to a browser you already signed in to.</p>
-      </div>
-      <div class="nf">
-        <b>Layout writes have no undo</b>
-        <p>Snapshots cover it, but they store layout and style only &mdash; not content or the component tree. Hide before you delete.</p>
-      </div>
-      <div class="nf">
-        <b>Not a CMS client</b>
-        <p>Content collections go through the aggregated official channel, which needs its own OAuth and per-app scopes.</p>
+      <p class="sub">Read before filing an issue.</p>
+      <div class="notes">
+        <div>
+          <b>Studio 1 only</b>
+          <p>Wix Studio Two uses a different architecture. This targets the Studio 1 editor and will not drive Studio Two sites.</p>
+        </div>
+        <div>
+          <b>No headless mode</b>
+          <p>There is no server-side credential. It attaches to a browser you have already signed in to, so it cannot run on a CI runner or a serverless host.</p>
+        </div>
+        <div>
+          <b>Layout writes have no undo</b>
+          <p>Snapshots cover layout and style only &mdash; not content or the component tree. Hide a section before you delete it.</p>
+        </div>
+        <div>
+          <b>Not a CMS client on its own</b>
+          <p>Content collections go through the aggregated official channel, which needs its own OAuth app and per-scope approval.</p>
+        </div>
       </div>
     </div>
   </section>
 
 </main>
 
-<footer>
-  <div class="wrap foot">
-    <div class="foot-l">
-      <a class="mark" href="#top"><i></i><b>WIX-STUDIO</b>&nbsp;MCP</a>
-      <p>MIT licensed &middot; 119 tools &middot; v1.6.0 &middot; Node ≥18</p>
-    </div>
-    <div class="foot-r">
-      <a href="https://github.com/dae2321/WIX-Studio-MCP" target="_blank" rel="noopener">Repository</a>
-      <a href="https://github.com/dae2321/WIX-Studio-MCP/blob/main/skill/SKILL.md" target="_blank" rel="noopener">Tool matrix</a>
-      <a href="https://github.com/dae2321/WIX-Studio-MCP/blob/main/skill/references/compat-cheatsheet.md" target="_blank" rel="noopener">Compat notes</a>
-      <a href="https://github.com/dae2321/WIX-Studio-MCP/issues" target="_blank" rel="noopener">Issues</a>
-    </div>
+<footer class="wrap foot">
+  <div class="foot-l">
+    <a class="brand" href="#top"><i></i><b>WIX&#8209;STUDIO</b><span>MCP</span></a>
+    <p>MIT licensed &middot; 132 tools &middot; v1.9.0 &middot; Node &ge;18</p>
+  </div>
+  <div class="foot-r">
+    <a href="https://github.com/dae2321/WIX-Studio-MCP" target="_blank" rel="noopener">Repository</a>
+    <a href="https://github.com/dae2321/WIX-Studio-MCP/blob/main/skill/SKILL.md" target="_blank" rel="noopener">Tool matrix</a>
+    <a href="https://github.com/dae2321/WIX-Studio-MCP/blob/main/skill/references/compat-cheatsheet.md" target="_blank" rel="noopener">Compat notes</a>
+    <a href="https://github.com/dae2321/WIX-Studio-MCP/issues" target="_blank" rel="noopener">Issues</a>
   </div>
 </footer>
 
 <script>
-// 标记 JS 可用；只在这种情况下启用「先隐藏后显现」，保证无 JS 时内容依然可见
+// 仅在 JS 可用时启用「先隐藏后显现」，保证无 JS 环境内容照常可见
 document.documentElement.classList.add('js');
 (function () {
-  // staggered reveal
   var items = document.querySelectorAll('.rise');
-  if (!('IntersectionObserver' in window)) {
+  if (!('IntersectionObserver' in window) ||
+      (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
     items.forEach(function (el) { el.classList.add('in'); });
     return;
   }
@@ -859,40 +568,16 @@ document.documentElement.classList.add('js');
       if (!e.isIntersecting) return;
       var el = e.target;
       var i = Array.prototype.indexOf.call(items, el);
-      el.style.transitionDelay = Math.min(i, 6) * 55 + 'ms';
+      el.style.transitionDelay = Math.min(i, 4) * 40 + 'ms';
       el.classList.add('in');
       io.unobserve(el);
     });
-  }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+  }, { rootMargin: '0px 0px -6% 0px', threshold: 0.08 });
   items.forEach(function (el) { io.observe(el); });
-  // 兜底：2.5s 后仍未显现的直接显示，避免 observer 异常导致内容不可见
+  // 兜底：2s 后仍未显现的直接显示，避免 observer 异常导致内容不可见
   setTimeout(function () {
     items.forEach(function (el) { el.classList.add('in'); });
-  }, 2500);
-
-  // copy install command
-  var btn = document.getElementById('copy');
-  var cmd = document.getElementById('cmd');
-  if (btn && cmd) {
-    btn.addEventListener('click', function () {
-      var text = cmd.textContent;
-      var done = function () {
-        btn.textContent = 'COPIED';
-        setTimeout(function () { btn.textContent = 'COPY'; }, 1600);
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done).catch(done);
-      } else {
-        var ta = document.createElement('textarea');
-        ta.value = text;
-        document.body.appendChild(ta);
-        ta.select();
-        try { document.execCommand('copy'); } catch (e) {}
-        document.body.removeChild(ta);
-        done();
-      }
-    });
-  }
+  }, 2000);
 })();
 </script>
 </body>
