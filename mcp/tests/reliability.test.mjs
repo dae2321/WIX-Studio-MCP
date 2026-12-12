@@ -83,8 +83,8 @@ test('register all extension tools using real zod schemas',async()=>{
  const {z}=await import('zod');
  const names=[];
  registerStudio({server:{tool:(n,d,s)=>{z.object(s);names.push(n)}},z,state:'.'});
- assert.equal(names.length,25);
- assert.equal(new Set(names).size,25);
+ assert.equal(names.length,38);
+ assert.equal(new Set(names).size,38);
 });
 import {patch,planRows,reverse,requestBody} from '../lib/cms-patch.mjs';
 import fs from 'node:fs';
@@ -209,4 +209,149 @@ test('binding install keeps old page code, stops on concurrent edit and is idemp
  const result=await apply({...a,dryRun:false,token:(await apply(a)).token});
  assert.ok(result.verified);assert.ok(body.startsWith('// old edit'));
  assert.equal((await apply(a)).changed,false);
+});
+import {review,runReview} from '../lib/review.mjs';
+test('review separates page groups, duplicate matches and placeholders',()=>{
+ const pages=[{hash:'Home',blocks:[{tag:'h1',text:'A'},{tag:'p',text:'B'},{tag:'p',text:'C'},{tag:'a',text:'Nav'}]}];
+ const rows=['A','A','B','C'].map((heading,i)=>({id:String(i),data:{page:i===3?'other':'Home',heading,body:i===0?'To be added.':''}}));
+ const result=review(pages,rows);
+ assert.equal(result.pages[0].matches.length,1);
+ assert.deepEqual(result.pages[0].unresolved.map(x=>x.reason),['ambiguous','no-match']);
+ assert.deepEqual(result.pages[0].summary.placeholderRows,['0']);
+ assert.equal(result.unmapped.length,1);
+ assert.throws(()=>review(pages,rows.concat(rows)));
+});
+test('cache reuses source only, invalidates on width or HTML change, rejects mismatched site',async t=>{
+ const state=fs.mkdtempSync(path.join(os.tmpdir(),'review-'));
+ t.after(()=>fs.rmSync(state,{recursive:true,force:true}));
+ const file=path.join(state,'site.html'),snapshot=path.join(state,'rows.json');
+ fs.writeFileSync(file,'html');fs.writeFileSync(snapshot,'[]');
+ const a={file,snapshot,widths:[390]},deps={state,site:()=> 'a',renderHTML:async()=>[{hash:'Home',blocks:[{tag:'p',text:'Hello'}]}]};
+ assert.equal((await runReview(a,deps)).cacheHit,false);
+ fs.writeFileSync(snapshot,JSON.stringify({rows:[{id:'1',data:{page:'Home',heading:'hello'}}]}));
+ const next=await runReview(a,deps);
+ assert.equal(next.cacheHit,true);assert.equal(next.pages[0].matched,1);
+ assert.equal((await runReview({...a,widths:[768]},deps)).cacheHit,false);
+ fs.writeFileSync(file,'changed');assert.equal((await runReview(a,deps)).cacheHit,false);
+ await assert.rejects(runReview({...a,snapshot:undefined,cms:{siteId:'b'}},deps));
+});
+test('exact heading takes priority over a mention in body, pending videos flagged',()=>{
+ const rows=[{id:'video',data:{page:'Video',heading:'Behind the screen',body:'not yet uploaded'}},{id:'intro',data:{page:'Video',body:'Watch Behind the screen here'}}];
+ const {pages}=review([{hash:'Video',blocks:[{tag:'h1',text:'Behind the screen'}]}],rows);
+ assert.equal(pages[0].matches[0].id,'video');
+ assert.deepEqual(pages[0].summary.placeholderRows,['video']);
+});
+import {workflow,gridPlan} from '../lib/workflow.mjs';
+test('five page checkpoint, stale edit, batch clones and ambiguous timeout',async t=>{
+ const state=fs.mkdtempSync(path.join(os.tmpdir(),'wf-'));
+ t.after(()=>fs.rmSync(state,{recursive:true,force:true}));
+ const rows={c1dmp:'new'},writes=[],children=['src'];
+ let fail=false;
+ const deps={state,activeSite:()=> 'site',navigate:()=>{},save:()=> 'backup',execute:(op,a)=>{
+ const k=a.pageId,v=rows[k]||'old';
+ if(op==='inspect')return {grid:[]};
+ if(op==='plan')return [{id:'title',before:v,after:'new'}];
+ if(op==='apply'){
+  if(a.checkOnly&&v==='new')return {restored:[0]};
+  if(v!==a.plan[0].before)throw Error('conflict');
+  if(a.checkOnly)return {restored:[]};
+  rows[k]='new';writes.push(k);return {verified:true};
+ }
+ if(!a.confirm)return {type:'Button',existing:[...children]};
+ assert.deepEqual(children,a.expectedChildren);
+ const created='c'+children.length;children.push(created);
+ if(fail)throw Error('timeout');
+ return {created};
+ }};
+ const pages=['c1dmp','up1cr','aufjo','e7rn7','atfws'].map(pageId=>({pageId,changes:[{id:'title',text:'new'}]}));
+ const job=await workflow(deps).plan({siteId:'site',pages});
+ const run=(a=job)=>workflow(deps).run({...a,action:'apply',maxPages:2});
+ await assert.rejects(run({...job,token:'bad'}));
+ await run();assert.deepEqual(writes,['up1cr','aufjo']);
+ rows.e7rn7='client';assert.equal((await run()).blocked.pageId,'e7rn7');
+ assert.equal(rows.e7rn7,'client');rows.e7rn7='old';
+ assert.ok((await run()).complete);await run();assert.equal(writes.length,4);
+ const copies=()=>workflow(deps).plan({siteId:'site',pages:[{pageId:'p',copies:[{sourceId:'src',parentId:'box',count:3}]}]});
+ assert.ok((await run(await copies())).complete);assert.equal(children.length,4);
+ const next=await copies();fail=true;assert.ok((await run(next)).blocked);
+ fail=false;assert.ok((await run(next)).blocked);assert.equal(children.length,5);
+});
+test('independent breakpoint order and inherited layout rejection',()=>{
+ const grid=['a','b'].map((id,i)=>({id,levels:['d','m'].map(variant=>({variant,area:{columnStart:1,columnEnd:2,rowStart:i+1,rowEnd:i+2}}))}));
+ const orders=[{variant:'d',ids:['a','b']},{variant:'m',ids:['b','a']}];
+ assert.deepEqual(gridPlan(grid,orders).map(x=>x.variant),['m','m']);
+ grid[0].levels.pop();assert.throws(()=>gridPlan(grid,orders));
+});
+test('sparse grid retains row slots and inherited layouts cannot silently collide',()=>{
+ const grid=[1,2,8].map((rowStart,i)=>({id:String(i),levels:[{variant:'d',area:{rowStart,rowEnd:rowStart+1,columnStart:1,columnEnd:2}},{variant:'t'},{variant:'m'}]}));
+ const orders=['d','t','m'].map(variant=>({variant,ids:['0','1','2']}));
+ assert.deepEqual(gridPlan(grid,orders),[]);
+ const swapped=orders.map(o=>({...o,ids:['2','1','0']}));
+ assert.deepEqual(gridPlan(grid,swapped).map(x=>x.after.rowStart),[8,1]);
+ grid[2].levels[2].area=grid[2].levels[0].area;
+ assert.throws(()=>gridPlan(grid,[swapped[0]]));
+ assert.throws(()=>gridPlan(grid,[swapped[1]]));
+});
+import {compile,profile,layout,fill,classify} from '../lib/blueprint.mjs';
+import {native} from '../lib/native.mjs';
+test('portable blueprint stable IDs and no native identifiers in exported profiles',()=>{
+ const pages=[{hash:'Team',blocks:[{tag:'h1',text:'Team'},{tag:'p',text:'Ada'},{tag:'img',url:'x.jpg'}]}];
+ const a=compile(pages,{collectionId:'People'});
+ pages[0].blocks[1].text='Updated';
+ assert.equal(compile(pages,{collectionId:'People'}).items[0].id,a.items[0].id);
+ assert.deepEqual(['Products','Case studies','News','Team'].map(classify),['product','case','news','team']);
+ const n=[{id:'local',key:'r',role:'image',type:'WPhoto'}];
+ assert.equal(profile(n).fingerprint,profile([{...n[0],id:'remote'}]).fingerprint);
+ assert.ok(!JSON.stringify(profile(n)).includes('local'));
+ assert.equal(fill(n,{image:'wix:image://v1/pic.jpg/name'}).changes[0].uri,'pic.jpg');
+ assert.equal(fill(n,{image:'javascript:abc'}).missing.length,1);
+});
+test('native grid plans mobile wrap and guards invalid geometry',()=>{
+ const ids=['a','b','c','d'];
+ assert.equal(layout(ids,3,2)[3].area.rowStart,2);
+ assert.equal(layout(ids,1,4)[3].area.rowStart,4);
+ assert.throws(()=>layout(ids,2,1));
+ assert.throws(()=>layout(['a','a'],2,1));
+});
+test('native data write conflict and rollback',async()=>{
+ const rows={a:{label:'a'},b:{label:'b'}},root={id:'p'};
+ const ds={pages:{getCurrentPageId:()=> 'p',getReference:()=>root},breakpoints:{get:()=>({pointers:[]})},
+ components:{getChildren:r=>r===root?[{id:'a'},{id:'b'}]:[],getType:()=> 'Button',data:{get:r=>rows[r.id],update:(r,d)=>{if(r.id==='b')throw Error('fail');rows[r.id]=d}}},
+ waitForChangesAppliedAsync:async()=>{}};
+ const plan=['a','b'].map(id=>({id,before:{label:id},after:{label:'new'}}));
+ await assert.rejects(native(ds,{op:'apply',pageId:'p',plan}),/fail/);
+ assert.equal(rows.a.label,'a');
+ rows.b.label='changed';await assert.rejects(native(ds,{op:'apply',pageId:'p',plan}),/现场/);
+ assert.equal(rows.b.label,'changed');
+});
+import {mapExisting} from '../lib/blueprint.mjs';
+test('existing text is page specific and multiple records stay candidates',()=>{
+ const plan=compile([{hash:'Home',blocks:[{tag:'h1',text:'One More Hand'}]}],{collectionId:'Demo',pageIds:{Home:'p'}});
+ plan.collection.siteId='s';
+ mapExisting(plan,[{siteId:'s',pageId:'p',nodes:[{role:'heading',label:'ONE MORE HAND',id:'title'}]}],['Home','Home','About'].map((page,i)=>({id:String(i),data:{page,heading:'One More Hand'}})));
+ assert.deepEqual(plan.routes[0].tasks[0].existing,{components:['title'],records:['0','1']});
+});
+import {registerConnect} from '../lib/connect.mjs';
+test('repeater maps cloned child IDs and refuses stale parent',async()=>{
+ const {z}=await import('zod');
+ const handlers={},existing=['src'];
+ registerConnect({tool:(n,d,s,fn)=>handlers[n]=fn,z,save:()=> 'snap',activeSite:()=> 's',
+ request:async a=>({nodes:[{key:'r',type:'Repeater',id:a.rootId},{key:'r.0',type:'Text',id:a.rootId+'-title',role:'heading'}]}),
+ execute:async(op,a)=>{if(a.confirm){existing.push('copy');return {created:'copy'}}return {existing:[...existing],type:'Repeater'}}});
+ const create=handlers.wix_repeater_create;
+ const a={siteId:'s',pageId:'p',sourceId:'src',parentId:'box',fields:{'r.0':'title'},dryRun:true};
+ const {token}=await create(a);
+ const result=await create({...a,token,dryRun:false});
+ assert.equal(result.bindings[0].id,'copy-title');
+ assert.equal(result.verified,true);
+ await assert.rejects(create({...a,token,dryRun:false}));
+});
+test('structural roles and field paths work with unrelated target component IDs',()=>{
+ const nodes=id=>[{id,key:'r',role:null,type:'Box'},{id:id+'-title',key:'r.0',role:'heading',type:'WRichText'},{id:id+'-button',key:'r.1',role:'button',type:'Button'}];
+ const template={...profile(nodes('siteA')),fields:{'r.0':'customTitle','r.1':'cta'}};
+ assert.equal(profile(nodes('siteB')).fingerprint,template.fingerprint);
+ const target=fill(nodes('siteB'),{customTitle:'News',cta:'Read',link:'https://example.org/'},template.fields);
+ assert.equal(target.missing.length,0);
+ assert.deepEqual(target.changes.map(c=>c.value),['News','Read']);
+ assert.notEqual(profile(nodes('siteB').slice(1)).fingerprint,template.fingerprint);
 });

@@ -11,7 +11,7 @@ for (const m of server.matchAll(/^server\.tool\(\s*\n?\s*"(wix_[a-z0-9_]+)"/gm))
 for (const m of server.matchAll(/^server\.tool\("(wix_[a-z0-9_]+)"/gm)) real.add(m[1]);
 for (const m of official.matchAll(/"(wix_(?:auth|official)[a-z0-9_]*)"/g)) real.add(m[1]);
 
-for (const file of ['studio','cms','library']) {
+for (const file of ['studio','cms','library','review','workflow','production','connect']) {
   const src=fs.readFileSync(path.join(ROOT,'mcp/lib/'+file+'.mjs'),'utf8');
   for(const m of src.matchAll(/\btool\(['"](wix_[a-z0-9_]+)['"]/g))real.add(m[1]);
 }

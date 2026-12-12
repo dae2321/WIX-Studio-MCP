@@ -1,3 +1,4 @@
+import {registerReview} from './review.mjs';
 import {extract,media} from './importer.mjs';
 import {bindings} from './bindings.mjs';
 import {createHash} from 'node:crypto';
@@ -39,6 +40,7 @@ $w.onReady(function () {
  return {kind,collectionId,route:'/'+kind+'/{slug}',datasetId,fields,elements,code,writes:false,requires:['Wix CMS dynamic item page + dataset','Unique slug','Wix Multilingual enabled for translated fields','Check SEO and preview per locale']};
 }
 export function registerLibrary({tool,z,state,official,site,activeSite,execute,uiPage,ensureFrame,save,dsEval,FS_HELPERS}){
+ registerReview({tool,z,site,state,official});
  const id=z.string().min(1).max(150),selector=z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/),siteId=z.string().uuid(),dryRun=z.boolean().default(true),pageId=id;
  const locale=z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/);
  tool('wix_extract_html','离线解析本地 HTML，可信文件可开启 render 执行内联脚本，routes 传 hash 名。',{file:z.string(),render:z.boolean().default(false),routes:z.array(z.string().max(100)).min(1).max(30).default(['']),channel:z.enum(['chrome','msedge']).default('chrome')},extract);

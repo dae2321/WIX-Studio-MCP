@@ -44,3 +44,21 @@ wix_cms_create_collection 默认只预检，displayField 要求 TEXT，默认管
 - wix_detail_template 传 kind=news/product/case、collectionId、datasetId、locales 和 defaultLocale，生成字段、路由、组件清单和 Velo。先在 Wix 开通目标语言、创建动态项目页、绑定 Dataset、设唯一 slug 并校对组件 ID。译文缺失回退默认字段。静态页用 wix_seo_patch 预检 title、description 后按 token 执行。动态页检查真实语言和 SEO 输出。
 - wix_native_insert 的 repeater 可传 binding 预览。设置实际 Velo ID 后 wix_binding_apply 传 siteId、pageId 和 binding={collectionId,repeaterId,sort,fields:[{selector,field,property}]} 或 detail 参数对象，预检再带 token 与 dryRun:false。只处理已有 pages/{pageId}.js，保留其他代码。备份在 studio-backups，按 backupId 手工比对恢复。检查 CMS 权限、Velo 编译、首批记录和预览改值联动。绑定采用 Velo，未配置可视化 Dataset 连线。
 - wix_media_batch 传 siteId、files 本地绝对路径数组，单文件上限 20 MiB。核对 hashes 后传 expectedHashes 和 dryRun:false。省略 files 查本地索引。只去重同站本工具记录，pending 需查 Wix 媒体库后人工处理索引。已上传不保证处理完成。核验真实图片后再填 CMS。
+## 1.7.0 项目检查
+
+HTML 复刻先用 wix_project_review，传 file 本地绝对路径。可信内联脚本项目传 render:true 自动发现导航中的 hash，普通锚点或同内容路由请显式传 routes。默认宽度为 1440、768、390，可传 widths。只检查离线参考页横向溢出，不代表 Wix 预览。
+可选 snapshot 为本地 JSON 绝对路径（记录数组或含 rows 的备份），或 cms={siteId,collectionId} 实时只读查询，二选一。默认 pageField 为 page，fields 为 heading 和 body，可传 map 映射路由到页面字段值。单页空路由请用 map 的空字符串键。只对照标题、段落、列表项、引用和图注。多匹配、无匹配需复核，不能据此覆盖 CMS。
+优先读摘要，按 report 路径取 pages[].unresolved 和 source.blocks。缓存仅用于参考 HTML，CMS 每次读取，refresh:true 强制重渲染。报告和缓存含项目内容，保存在 WIX_STATE_DIR/reviews，不提交仓库。
+## 1.8.0 跨页任务
+
+wix_workflow_plan 传 siteId 和 pages 数组，每页只传 pageId 即可只读检查。会切换编辑器当前页面，最后一项可放原页面。changes 沿用 wix_batch_rich_text 的格式。orders 数组每项为 variant 和 ids，使用预检 grid 中对应断点的完整有效单列行 ID（含继承项，排除无行号的浮层）。保留原有行号空隙，只改显式行，无法满足的继承顺序或重叠会被拒绝。copies 每项传 sourceId、parentId、count，限同页原生模板，先应用文字及网格，再复制，新增项需另行排版。不要在未确认结果时重新生成复制计划。
+wix_workflow_run 传 siteId 和 jobId 默认只查本地状态。按授权核对后加 action=apply、对应 token 和 maxPages（默认 5）执行，同一任务再次调用可续做。只跳过本任务已核实的页，重查现场请重新预检。blocked 时查对应页及备份。pending 表示复制结果未知，先核对父容器和新增 ID，不能重放。进程异常退出遗留 lock 时先检查记录的 PID 和现场，再处理锁。补丁可用 wix_restore_patch 按 backupId 预检，复制需人工核对。完成状态只代表编辑器回读，不代表保存、发布或各端预览。任务记录在 WIX_STATE_DIR/workflows，含页面内容，不提交仓库。
+## 1.9.0 内容、组件和验收
+
+1. wix_build_blueprint 传 siteId、collectionId、file（HTML、提取数组或 review 报告）、pageIds（路由到页面 ID）、templates（路由或 路由:分类 到 sourceId、parentId）。仅可信文件使用 render:true。分类可用 categories 覆盖。产物 collection、batches、workflow 分别交给创建集合、补缺项与任务预检工具。复核分组、媒体、内部导航和未映射项。ID 按路由和位置生成，结构变更后不能当作原记录自动覆盖。
+2. wix_component_map 读取 pageId、可选 rootId，按结构路径识别角色。fields 映射路径到字段名。导出文件不含文案与 ID。跨项目需先有相同结构的原生组件，wix_native_fill 传 template、record 复用。链接仅 HTTPS，复杂富文本需手工处理。wix_fill_copies 读取已完成复制的 jobId、blueprint 和可选 snapshot，按记录和组件顺序预检。先核对实际 ID，默认拒绝残缺映射。
+3. wix_card_grid 传 rootId、layouts，每项 variant、columns、gap、ids（全体直接子组件），重建显式 Grid 的行列。仅用于专用卡片容器。内容与网格写入先核对预检再带 token、dryRun:false，使用 wix_native_restore 预检恢复。没有自动保存和发布。
+4. wix_link_assets 将本地图片通过 links 数组的 id、field、file 映射到 snapshot，先预检。返回含媒体 URL 的本地记录，不直接覆盖 CMS。检查 unresolved、媒体处理状态和权限。
+5. wix_repeater_create 按 sourceId、parentId 复制已有完整重复器并校验子树。wix_dataset_connect 需先打开目标组件的连接面板，传 panelHook、identityHook、componentLabel、datasetHook、dataset 和 fields（control、value）。只支持已有 Dataset 和标准 option。回读只验证面板，需另验内容联动。失败后先检查现场。
+6. wix_visual_compare 传 file、shots（actual 本地预览截图路径、route、可选 offset），render:true 限可信站点文件。参照截图尺寸离线渲染。检查差异图，外部资源未加载、滚动和字体差异均影响数值。跨站模板仅复用结构映射，不复制源站资源。
+已有项目传 inventories（wix_component_map 输出数组 JSON 路径）和 snapshot（CMS 快照路径）。existing 仅供候选复核，有命中时排除该组的自动复制及新增批次。未命中仍须核对，尤其是短标签。

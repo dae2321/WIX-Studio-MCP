@@ -1,3 +1,5 @@
+import {registerProduction} from './production.mjs';
+import {registerWorkflow,gridPlan} from './workflow.mjs';
 import {registerLibrary} from './library.mjs';
 import {bindings} from './bindings.mjs';
 import fs from 'node:fs';
@@ -8,8 +10,8 @@ import {validateRichText} from './guard.mjs';
 import {registerCMS} from './cms.mjs';
 
 export function registerStudio({server,z,ok,fail,official,state,site,dsEval,uiPage,ensureFrame,FS_HELPERS,activeSite}){
-  const tool=(name,description,schema,fn)=>server.tool(name,description,schema,async a=>{
-    try{return ok(await fn(a))}catch(e){return fail(e)}
+  const tool=(name,description,schema,fn)=>server.tool(name,description,schema,async (a,extra)=>{
+    try{return ok(await (name.startsWith('wix_workflow_')?fn(a,extra?.signal):fn(a)))}catch(e){return fail(e)}
   });
   const id=z.string().min(1).max(150),page={pageId:id},dryRun=z.boolean().default(true);
   const selector=z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/);
@@ -27,6 +29,8 @@ export function registerStudio({server,z,ok,fail,official,state,site,dsEval,uiPa
     fs.writeFileSync(path.join(dir,token+'.json'),JSON.stringify({siteId,pageId,kind,value,at:new Date()},null,2),{flag:'wx',mode:0o600});
     return token;
   }
+  registerProduction({tool,z,dsEval,state,activeSite,execute,save,uiPage,site,official});
+  registerWorkflow({tool,z,dsEval,state,activeSite,execute,save});
   registerLibrary({tool,z,state,official,site,activeSite,execute,uiPage,ensureFrame,save,dsEval,FS_HELPERS});
   async function change(a,plan){
     if(!plan.length||a.dryRun)return {dryRun:a.dryRun,count:plan.length,ids:plan.map(x=>x.id),verified:!plan.length};
@@ -67,15 +71,7 @@ export function registerStudio({server,z,ok,fail,official,state,site,dsEval,uiPa
   });
   tool('wix_order_grid_rows','按完整顺序排列单列独占行，含页眉页脚，跳过浮层。默认预检，写入前备份，可用 wix_restore_patch 恢复。',{...page,ids:z.array(id).min(2),dryRun},async a=>{
     const {grid}=await execute('inspect',{pageId:a.pageId});
-    const rows=grid.filter(g=>g.levels.some(l=>l.area));
-    if(rows.length!==a.ids.length||new Set(a.ids).size!==rows.length||rows.some(x=>!a.ids.includes(x.id)))throw Error('完整网格列表 '+rows.map(r=>r.id).join(','));
-    const plan=[];
-    for(const g of rows)for(const l of g.levels){
-      const area=l.area;if(!area)continue;
-      if(area.columnStart!==1||area.columnEnd!==2||area.rowEnd!==area.rowStart+1||!l.variant)throw Error('不支持跨行或多列布局 '+g.id);
-      const rowStart=a.ids.indexOf(g.id)+1;
-      if(rowStart!==area.rowStart)plan.push({id:g.id,variant:l.variant,before:area,after:{...area,rowStart,rowEnd:rowStart+1}});
-    }
+    const plan=gridPlan(grid,(grid[0]?.levels||[]).map(l=>({variant:l.variant,ids:a.ids})));
     return {...await change(a,plan),summary:plan.map(x=>({id:x.id,breakpoint:x.variant,from:x.before.rowStart,to:x.after.rowStart}))};
   });
 }

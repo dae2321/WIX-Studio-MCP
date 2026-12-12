@@ -9,8 +9,9 @@ function local(file,ext,max){
  if(!s.isFile()||s.size>max)throw Error('文件类型或大小不符');
  return fs.readFileSync(file);
 }
-export async function extract({file,render=false,routes=[''],channel='chrome'}){
- const html=local(file,/\.html?$/i,4e6).toString('utf8');
+export function readHTML(file){return local(file,/\.html?$/i,4e6).toString('utf8')}
+export async function extract({file,render=false,routes=[''],channel='chrome',widths=[],discover=false},source){
+ const html=source??readHTML(file);
  const browser=await chromium.launch({channel,headless:true});
  try{
  const ctx=await browser.newContext({serviceWorkers:'block',acceptDownloads:false,offline:true});
@@ -19,7 +20,9 @@ export async function extract({file,render=false,routes=[''],channel='chrome'}){
  page.setDefaultTimeout(5000);
  const base='https://offline.invalid/';
  await page.route(base,r=>r.request().isNavigationRequest()&&r.request().frame()===page.mainFrame()?r.fulfill({contentType:'text/html; charset=utf-8',headers:{'Content-Security-Policy':"default-src 'none'; script-src "+(render?"'unsafe-inline'":"'none'")+"; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'"},body:html}):r.abort());
- for(const hash of new Set(routes)){
+ const queue=new Set(routes);
+ for(const hash of queue){
+ if(widths.length)await page.setViewportSize({width:widths[0],height:900});
  await page.goto('about:blank');
  await page.goto(base+'#'+encodeURIComponent(hash),{waitUntil:'domcontentloaded'});
  const result=await page.evaluate(()=>{
@@ -30,6 +33,28 @@ export async function extract({file,render=false,routes=[''],channel='chrome'}){
  return {title:document.title,lang:document.documentElement.lang,description:document.querySelector('meta[name=description]')?.content,links:[...new Set(Array.from(document.links,a=>a.getAttribute('href')).filter(Boolean))],blocks};
  });
  if(JSON.stringify(result).length>400000)throw Error('页面过大，请分段提取');
+ if(discover&&hash===''){
+ const nav=await page.evaluate(()=>Array.from(document.querySelectorAll('nav a[href^="#"],header a[href^="#"],#nav a[href^="#"]'),a=>a.hash.slice(1)));
+ for(const name of nav){
+ if(!name||name.length>100)continue;
+ try{queue.add(decodeURIComponent(name))}catch{}
+ if(queue.size>31)throw Error('导航超过 30 项，请显式传 routes');
+ }
+ }
+ if(widths.length){
+ result.viewports=[];
+ for(const width of widths){
+ await page.setViewportSize({width,height:900});
+ result.viewports.push(await page.evaluate(async()=>{
+ await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ const w=document.documentElement.clientWidth;
+ const overflow=[...document.querySelectorAll('header,nav,main *,footer')].filter(e=>{
+ const r=e.getBoundingClientRect();return r.width>0&&(r.left< -1||r.right>w+1)
+ }).slice(0,10).map(e=>({tag:e.localName,text:(e.innerText||'').slice(0,50)}));
+ return {width:innerWidth,scrollWidth:document.documentElement.scrollWidth,overflow};
+ }));
+ }
+ }
  pages.push({hash,...result});
  }
  return pages;

@@ -451,3 +451,9 @@ node skill/scripts/wixcdp.mjs shot <file> --site=<metaSiteId>
    → `ds.responsiveLayout.unpin(ptr)` → `ds.responsiveLayout.update(ptr, data)`；
    变体 ID 每页一套，批量处理时不能复用首页的。
 
+## 1.7.0 HTML 项目提速
+先用 wix_project_review 一次获取页面、宽度和 CMS 比对摘要，仅按需读取报告中异常的页面。参数与限制见 references/production.md 的 1.7.0 节。
+## 1.8.0 跨页操作
+多页先用 wix_workflow_plan，核对后用 wix_workflow_run 分批执行。只读检查仅传页面 ID。续做沿用同一 jobId，复制未确认时停止重放。见 references/production.md 第 1.8.0 节。
+## 1.9.0 原生开发流程
+HTML 到原生组件先读 references/production.md 第 1.9.0 节，按 wix_build_blueprint、wix_component_map、工作流预检、复制填充、布局、面板连接和截图比对顺序处理。模板与面板验证不能替代真实预览验收。
