@@ -24,10 +24,13 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
+        with:
+          # 仓库首次运行时自动启用 Pages（Source = GitHub Actions），无需手动点设置
+          enablement: true
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
