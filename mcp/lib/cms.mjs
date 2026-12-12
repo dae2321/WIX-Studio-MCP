@@ -1,0 +1,127 @@
+import {patch} from './cms-patch.mjs';
+import {isDeepStrictEqual} from 'node:util';
+import {createHash} from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {randomUUID} from 'node:crypto';
+
+export function client(official,siteId){
+  return async function api(endpoint,doc,body){
+    const res=await official.officialCall('CallWixSiteAPI',{
+      siteId,method:body?'POST':'GET',url:'https://www.wixapis.com/wix-data/v2/'+endpoint,
+      reason:'Inspect and maintain the selected Wix CMS collection',
+      sourceDocUrl:'https://dev.wix.com/docs/api-reference/business-solutions/cms/'+doc,
+      ...(body?{body}:{})
+    });
+    const raw=res.content.filter(c=>c.type==='text').map(c=>c.text).join('\n');
+    if(raw.includes('WDE0110')&&/failed|error/i.test(raw.slice(0,100)))throw Error('WDE0110: 请先在目标站点安装 Wix CMS');
+    if(!res.isError)try{return JSON.parse(raw.replace(/^Wix Site API call successful:\s*/,''))}catch{}
+    throw Error('Wix CMS response invalid: '+(raw.match(/WDE\d+|\b[45]\d\d\b/)?.[0]||'unknown'));
+  };
+}
+export async function scan(api,id,max=2000){
+  const rows=[],seen=new Set();
+  let total;
+  for(;;){
+    const offset=rows.length,limit=Math.min(100,max-offset);
+    if(limit<=0)throw Error('超过扫描上限，停止写入。请提高 maxItems');
+    const r=await api('items/query','data-items/query-data-items',{dataCollectionId:id,query:{paging:{offset,limit},sort:[{fieldName:'_id',order:'ASC'}]},returnTotalCount:true});
+    if(!Array.isArray(r.dataItems))throw Error('CMS 未返回 dataItems');
+    const count=Number(r.pagingMetadata?.total);
+    if(!Number.isSafeInteger(count)||count<0||count>max||total!==undefined&&total!==count)throw Error('CMS 总数不稳定、缺失或超过 maxItems');
+    total=count;
+    for(const item of r.dataItems){
+      if(!item?.id||seen.has(item.id)||!item.data)throw Error('CMS 分页不完整或 ID 重复');
+      seen.add(item.id);rows.push(item);
+    }
+    if(rows.length===total)return rows;
+    if(!r.dataItems.length||rows.length>total)throw Error('CMS 分页提前结束');
+  }
+}
+export function compare(rows,requested){
+  const byId=new Map(rows.map(x=>[x.id,x.data])),seen=new Set();
+  const missing=[],changed=[],same=[];
+  for(const {id,data} of requested){
+    if(seen.has(id)||!Object.keys(data).length)throw Error('重复 ID 或空记录 '+id);
+    seen.add(id);
+    const old=byId.get(id);
+    if(!old){missing.push(id);continue}
+    const fields=Object.keys(data).filter(k=>!isDeepStrictEqual(old[k],data[k]));
+    if(fields.length)changed.push({id,fields});else same.push(id);
+  }
+  return {missing,changed,same};
+}
+export async function insertMissing(api,args,backup){
+  const {collectionId:id,items,dryRun,maxItems}=args;
+  const rows=await scan(api,id,maxItems),plan=compare(rows,items);
+  if(dryRun||!plan.missing.length)return {dryRun,plan,written:false};
+  if(rows.length+plan.missing.length>maxItems)throw Error('写入后将超过核验上限');
+  const backupFile=backup(rows);
+  let uncertain=false;
+  try{
+    await api('bulk/items/insert','data-items/bulk-insert-data-items',{dataCollectionId:id,dataItems:items.filter(x=>plan.missing.includes(x.id)),returnEntity:false});
+  }catch{uncertain=true}
+  try{
+    const after=compare(await scan(api,id,maxItems),items);
+    return {plan,after,backupFile,uncertain,verified:plan.missing.every(k=>after.same.includes(k)),replayed:false};
+  }catch{throw Error('写入状态未知，请只读回查，切勿直接重试。备份 '+backupFile)}
+}
+export function registerCMS({tool,z,official,state,site}){
+  const base={siteId:z.string().uuid()},collectionId=z.string().regex(/^[\w/-]{1,100}$/);
+  const list={...base,collectionId,maxItems:z.number().int().min(1).max(20000).default(2000)};
+  const api=a=>{const id=site();if(id&&id!==a.siteId)throw Error('CMS 与当前配置站点不符');return client(official,a.siteId)};
+  const hash=z.string().regex(/^[a-f0-9]{64}$/);
+  const common={...list,dryRun:z.boolean().default(true),planHash:hash.optional()};
+  const change=z.object({id:z.string().min(1).max(100),fields:z.record(z.union([z.string(),z.number().finite(),z.boolean()]))}).strict();
+  const apply=a=>patch({api:api(a),scan,state},a);
+  tool('wix_cms_patch_items','仅修改已有标量字段，按旧值附加服务端条件。预检获取 planHash 后才可执行。',{...common,changes:z.array(change).min(1).max(20)},apply);
+  tool('wix_cms_restore_patch','按备份恢复局部字段，拒绝覆盖客户后续改动，默认仅预检。',{...common,restoreId:hash},apply);
+  tool('wix_cms_binding_audit','只读核对页面所需记录和字段，报告缺失项及空值。',{...list,bindings:z.array(z.object({id:z.string().min(1),fields:z.array(z.string().min(1)).min(1)})).min(1).max(500)},async a=>{
+    const rows=await scan(api(a),a.collectionId,a.maxItems);
+    const index=new Map(rows.map(x=>[x.id,x.data]));
+    const missing=[],empty=[];
+    for(const b of a.bindings){
+      const data=index.get(b.id);
+      if(!data){missing.push(b.id);continue}
+      for(const key of b.fields)if(!Object.hasOwn(data,key)||data[key]==null||String(data[key]).trim()==='')empty.push({id:b.id,key});
+    }
+    return {total:rows.length,checked:a.bindings.length,missing,empty,ok:!missing.length&&!empty.length};
+  });
+  const backup=(a,rows)=>{
+    const dir=path.join(state,'cms-backups');fs.mkdirSync(dir,{recursive:true});
+    const file=path.join(dir,randomUUID()+'.json');
+    fs.writeFileSync(file,JSON.stringify({siteId:a.siteId,collectionId:a.collectionId,at:new Date(),rows},null,2),{flag:'wx',mode:0o600});
+    return file;
+  };
+  tool('wix_cms_create_collection','建立新集合，现有同名 ID 不覆盖。默认只预检，默认仅管理员可读取。',{
+    ...base,collectionId:z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),displayName:z.string().min(1),
+    fields:z.array(z.object({key:z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/),displayName:z.string().min(1),type:z.enum(['TEXT','NUMBER','BOOLEAN','IMAGE','VIDEO','URL','DATE'])})).min(1).max(100),
+    displayField:z.string(),publicRead:z.boolean().default(false),dryRun:z.boolean().default(true)
+  },async a=>{
+    if(new Set(a.fields.map(f=>f.key)).size!==a.fields.length||!a.fields.some(f=>f.key===a.displayField&&f.type==='TEXT'))throw Error('字段重复或显示字段不是文本');
+    const request=api(a),collection={id:a.collectionId,displayName:a.displayName,displayField:a.displayField,fields:a.fields,permissions:{read:a.publicRead?'ANYONE':'ADMIN',insert:'ADMIN',update:'ADMIN',remove:'ADMIN'}};
+    const get=async()=>{const r=await request('collections','collection-management/data-collections/list-data-collections');
+      if(!Array.isArray(r.collections)||r.pagingMetadata?.hasNext||r.pagingMetadata?.total>r.collections.length)throw Error('无法确认集合列表完整');
+      return r.collections.find(c=>c.id===a.collectionId)};
+    if(await get())return {exists:true,written:false};
+    if(a.dryRun)return {dryRun:true,collection};
+    let uncertain=false;
+    try{await request('collections','collection-management/data-collections/create-data-collection',{collection})}catch{uncertain=true}
+    const saved=await get().catch(()=>null);
+    return {uncertain,verified:!!saved&&a.fields.every(f=>saved.fields?.some(s=>s.key===f.key&&s.type===f.type))&&Object.entries(collection.permissions).every(([k,v])=>saved.permissions?.[k]===v),id:collection.id,replayed:false};
+  });
+  tool('wix_cms_list_collections','读取 Wix CMS 集合和字段概览，返回本次接口分页信息。',base,async a=>{
+    const r=await api(a)('collections','collection-management/data-collections/list-data-collections');
+    return {collections:r.collections.map(c=>({id:c.id,name:c.displayName,fields:c.fields?.map(f=>f.key)})),paging:r.pagingMetadata};
+  });
+  tool('wix_cms_get_collection','读取目标集合字段及权限。',{...base,collectionId},a=>api(a)('collections/'+encodeURIComponent(a.collectionId),'collection-management/data-collections/get-data-collection'));
+  tool('wix_cms_query_items','按 ID 排序读取一页内容。默认只返回 ID，按需列出 fields。',{...base,collectionId,limit:z.number().int().min(1).max(100).default(25),offset:z.number().int().nonnegative().default(0),fields:z.array(z.string()).default([])},async a=>{
+    const r=await api(a)('items/query','data-items/query-data-items',{dataCollectionId:a.collectionId,query:{paging:{offset:a.offset,limit:a.limit},sort:[{fieldName:'_id',order:'ASC'}]},returnTotalCount:true});
+    return {paging:{offset:a.offset,count:r.dataItems.length,total:r.pagingMetadata?.total,hasNext:r.pagingMetadata?.hasNext},items:r.dataItems.map(x=>({id:x.id,data:Object.fromEntries(a.fields.filter(k=>Object.hasOwn(x.data,k)).map(k=>[k,x.data[k]]))}))};
+  });
+  tool('wix_cms_backup','分页导出集合内容，保存本地 JSON，返回文件和校验值。',list,async a=>{
+    const rows=await scan(api(a),a.collectionId,a.maxItems),file=backup(a,rows);
+    return {file,count:rows.length,sha256:createHash('sha256').update(fs.readFileSync(file)).digest('hex')};
+  });
+  tool('wix_cms_insert_missing','按稳定 ID 仅补缺失项，已有字段差异只报告。默认预检，实际写入前备份并回查。',{...list,items:z.array(z.object({id:z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),data:z.record(z.unknown())})).min(1).max(100),dryRun:z.boolean().default(true)},a=>insertMissing(api(a),a,rows=>backup(a,rows)));
+}

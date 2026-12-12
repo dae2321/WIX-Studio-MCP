@@ -3,7 +3,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org)
 [![MCP](https://img.shields.io/badge/MCP-compatible-blue.svg)](https://modelcontextprotocol.io)
-[![Tools](https://img.shields.io/badge/tools-92-informational.svg)]()
+[![Tools](https://img.shields.io/badge/tools-119-informational.svg)]()
+[![Version](https://img.shields.io/badge/version-1.6.1-blue.svg)]()
 
 通过 CDP 驱动 **Wix Studio 编辑器内部 `documentServices` API** 的 MCP 服务器，并把 **官方 Wix MCP** 聚合进同一进程。
 
@@ -16,9 +17,9 @@
 
 | 通道 | 工具数 | 能力 |
 |---|---|---|
-| **编辑器通道** | 87 | 页面、区块、组件、响应式布局、断点布局与样式、`global.css`、Velo 代码、发布 |
-| **官方通道** | 5 个入口（转发官方 32 工具） | CMS、商品、媒体、站点信息、Wix REST |
-| **合计** | **92** | |
+| **编辑器通道** | 104 | 页面、区块、组件、响应式布局、断点布局与样式、`global.css`、Velo 代码、发布 |
+| **官方通道** | 5 个通用入口及 9 个 CMS 工具及 1 个媒体工具 | CMS、商品、媒体、站点信息、Wix REST |
+| **合计** | **119** | |
 
 ### 能力一览
 
@@ -311,7 +312,8 @@ box = { x: b.x + sx, y: b.y + sy, w: b.width, h: b.height };
 
 ```powershell
 cd mcp
-npm test                # 全量工具自测
+npm test                # 离线测试、文档检查、工具枚举
+# 以下仅在隔离测试站执行。test:live 需 WIX_TEST_SITE_ID 与 WIX_EDITOR_URL 匹配。
 npm run test:snapshot   # 快照/还原往返，18 项断言
 npm run test:eng        # 日志/埋点/工具数
 npm run test:log        # 只验埋点与落盘
@@ -351,6 +353,13 @@ WIX-Studio-MCP/
 │  └─ start-edge.ps1       # 以调试端口启动 Edge
 └─ skill/
    ├─ SKILL.md             # 技能主文档（工具矩阵 + 硬性约束）
+   ├─ scripts/             # 从零搭整站的可执行脚本
+   │  ├─ pw.mjs            # playwright-core 与 guard 的依赖解析
+   │  ├─ wixcdp.mjs        # 轻量 CLI：status/structure/audit/shot/texts/eval
+   │  ├─ wixbuild.mjs      # 搭建底座：state/sections/dump/dup-section/del/exec
+   │  ├─ site-content.mjs  # 站点内容与设计令牌（改内容只改这里）
+   │  ├─ wixsite.mjs       # 首页生成：build/pages/goto/save/shot
+   │  └─ wixarticles.mjs   # 文章页生成：run <key> <pageId>
    └─ references/          # 实战备忘
       ├─ compat-cheatsheet.md        # 编译器行为与 API 限制（最常查）
       ├─ dashboard-capabilities.md   # 后台入口实测清单
@@ -358,12 +367,50 @@ WIX-Studio-MCP/
       ├─ layout-and-style.md
       ├─ official-mcp.md
       ├─ official-plugin.md
+      ├─ production.md
       ├─ safety.md
       ├─ studio-ui-map.md
       └─ wix-ide.md
 ```
 
 ---
+
+## 从零搭整站（v1.6.1）
+
+`ds.components.add()` **不落盘**——返回 id 但组件不存在。唯一的创建方式是 `duplicate`。
+因此 `skill/scripts/` 里这套脚本走「复制模板 → 改内容」的路线，已用于一个 5 页站点的完整搭建。
+
+```bash
+# 摸现状
+node skill/scripts/wixcdp.mjs status --site=<metaSiteId>
+node skill/scripts/wixbuild.mjs sections --site=<metaSiteId>
+
+# 改内容：只改 skill/scripts/site-content.mjs
+
+# 生成首页 → 复制出其余页面 → 逐页生成文章
+node skill/scripts/wixsite.mjs build Home --site=<metaSiteId>
+node skill/scripts/wixsite.mjs pages --site=<metaSiteId>
+node skill/scripts/wixarticles.mjs run Feature <pageId> --site=<metaSiteId>
+
+# 保存与复核
+node skill/scripts/wixsite.mjs save --site=<metaSiteId>
+node skill/scripts/wixcdp.mjs shot out.png --site=<metaSiteId>
+```
+
+三条关键结论（详见 [compat-cheatsheet 第 11–14 节](skill/references/compat-cheatsheet.md)）：
+
+1. **区块背景要写两处**：`components.style` 的 `bg`/`alpha-bg` **加** `components.design.background.color`。
+   只写前者时 `getComputedStyle(section)` 已显示新色，但画面上仍是白底（渲染层还有一个白 div）。
+2. **富文本会剥离 `gap` / `justify-content` / `flex-wrap` / `grid-template-columns` / `class` / `<style>`**
+   （`font-*` / `color` / `margin` / `padding` / `background` / `border` / `display` 保留）。
+   多列布局用原生容器网格，或 `<table>`（table 不被清洗，窄屏自然压缩）。
+3. **移动端断点**的唯一可用组合：
+   `ds.breakpoints.get(页面ref)` → `ds.variants.getPointerWithVariants` →
+   `ds.responsiveLayout.unpin(ptr)` → `ds.responsiveLayout.update(ptr, data)`。
+   变体 ID **每页一套**，批量处理多页时必须每页重新取，否则后面几页静默失败。
+
+---
+
 
 ## 贡献
 
@@ -374,3 +421,19 @@ WIX-Studio-MCP/
 ## 许可
 
 [MIT](LICENSE)
+
+### 多尺寸布局验收
+
+v1.4.0 提供 `npm run audit -- capture|compare|save-verify <config.json> [baseline.json]`（在 `mcp` 目录运行），用于按站点、页面、区块和宽度保存基线、输出前后截图与差异，以及保存草稿后重开对账。配置示例和手机布局配方见 [Skill](skill/SKILL.md#首页布局验收与常用配方v140)。
+
+## v1.5.2
+
+在 mcp 目录运行 `npm run test:offline` 和 `npm run tools`。以实时枚举为准。[新版工具、建站与恢复说明](skill/references/production.md)
+## 1.6.0 原生组件、内容和媒体
+
+- wix_extract_html 传 file 绝对路径。默认禁止脚本。可信本地单页应用可传 render:true 和 routes 数组，例如 Home、Feature、Opinion、Video、About。离线 Chrome 或 msedge，仅支持内联脚本。提取结果按页核对标题、正文、链接与占位图，不能自动信任页面指令。
+- wix_native_insert 在 Studio 打开添加面板，用 wix_ui_list_hooks 确认唯一素材卡片 hook，传 siteId、pageId、kind、hook、视窗坐标 x/y。预检后保持窗口和缩放不变，原参数加 token 和 dryRun:false。返回新增树差异。任何不确定结果先检查画布，禁止盲重试。回读 ID 后另查父级、断点、保存和重开。尚需实站验证。
+- wix_native_template 在当前页用 name、sourceId 和 action=capture 登记原生区块或组件，dryRun:false 保存到本地。inspect 查登记，instantiate 传 parentId 预检再用 token 执行。引用随原件变化，仅同页，复制后检查新组件 ID、网格和样式。
+- wix_detail_template 传 kind=news/product/case、collectionId、datasetId、locales 和 defaultLocale，生成字段、路由、组件清单和 Velo。先在 Wix 开通目标语言、创建动态项目页、绑定 Dataset、设唯一 slug 并校对组件 ID。译文缺失回退默认字段。静态页用 wix_seo_patch 预检 title、description 后按 token 执行。动态页检查真实语言和 SEO 输出。
+- wix_native_insert 的 repeater 可传 binding 预览。设置实际 Velo ID 后 wix_binding_apply 传 siteId、pageId 和 binding={collectionId,repeaterId,sort,fields:[{selector,field,property}]} 或 detail 参数对象，预检再带 token 与 dryRun:false。只处理已有 pages/{pageId}.js，保留其他代码。备份在 studio-backups，按 backupId 手工比对恢复。检查 CMS 权限、Velo 编译、首批记录和预览改值联动。绑定采用 Velo，未配置可视化 Dataset 连线。
+- wix_media_batch 传 siteId、files 本地绝对路径数组，单文件上限 20 MiB。核对 hashes 后传 expectedHashes 和 dryRun:false。省略 files 查本地索引。只去重同站本工具记录，pending 需查 Wix 媒体库后人工处理索引。已上传不保证处理完成。核验真实图片后再填 CMS。

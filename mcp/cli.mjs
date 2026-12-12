@@ -1,0 +1,22 @@
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
+import {fileURLToPath} from 'node:url';
+import fs from 'node:fs';
+const [cmd='list',name,arg]=process.argv.slice(2);
+const client=new Client({name:'studio-local',version:'1.6.0'});
+try{
+ await client.connect(new StdioClientTransport({command:process.execPath,args:[fileURLToPath(new URL('server.js',import.meta.url))],env:process.env,stderr:'inherit'}));
+ const {tools}=await client.listTools();
+ if(cmd==='list')console.log(JSON.stringify({count:tools.length,tools:tools.map(t=>t.name)},null,2));
+ else {
+   const tool=tools.find(t=>t.name===name);
+   if(!tool)throw Error('未知工具 '+name);
+   if(cmd==='schema')console.log(JSON.stringify(tool,null,2));
+   else if(cmd==='call'){
+     const args=arg?JSON.parse(fs.readFileSync(arg,'utf8').replace(/^\uFEFF/,'')):{};
+     const result=await client.callTool({name,arguments:args},undefined,{timeout:600000});
+     console.log(result.content.map(c=>c.text).join('\n'));
+     if(result.isError)process.exitCode=1;
+   }else throw Error('list | schema <tool> | call <tool> [input.json]');
+ }
+}finally{await client.close()}

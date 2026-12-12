@@ -1,41 +1,35 @@
-// MCP 响应与工具埋点
-import { log } from "./log.mjs";
-
-// 当前正在执行的工具名与开始时间，由 wrapTools() 设置，供 ok/fail 记录日志
-export let currentTool = null;
-export let toolStartedAt = null;
-
+import {budget} from './gateway.mjs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { log } from './log.mjs';
+import { serial } from './guard.mjs';
+const ctx=new AsyncLocalStorage();
 export function ok(data) {
-  if (currentTool) log.info("tool.ok", { tool: currentTool, ms: Date.now() - (toolStartedAt || Date.now()) });
-  return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+  return {content:[{type:'text',text:JSON.stringify(data,null,2)??'null'}]};
 }
-
 export function fail(error) {
-  const msg = error instanceof Error ? error.message : String(error);
-  if (currentTool) log.warn("tool.fail", { tool: currentTool, ms: Date.now() - (toolStartedAt || Date.now()), err: msg.slice(0, 200) });
-  return {
-    isError: true,
-    content: [{ type: "text", text: "ERROR: " + msg }]
-  };
+  return {isError:true,content:[{type:'text',text:'ERROR: '+String(error?.message??error)}]};
 }
-
-// 包一层统一埋点：每个工具调用都记录开始/结束/耗时/错误。
-// 用实例级遮蔽 server.tool，不改各工具的处理函数，避免人为疏漏。
 export function wrapTools(server) {
-  const origTool = server.tool.bind(server);
-  server.tool = function (name, ...rest) {
-    const handler = rest[rest.length - 1];
-    if (typeof handler !== "function") return origTool(name, ...rest);
-    rest[rest.length - 1] = async (...args) => {
-      currentTool = name;
-      toolStartedAt = Date.now();
-      try {
-        return await handler(...args);
-      } finally {
-        currentTool = null;
-        toolStartedAt = null;
+  const orig=server.tool.bind(server),queue=serial(),registered=new Set();
+  server.tool=function(name,...rest){
+    const handler=rest.at(-1);
+    if(typeof handler!=='function')return orig(name,...rest);
+    registered.add(name);
+    rest[rest.length-1]=async(...args)=>queue(()=>ctx.run({tool:name},async()=>{
+      const start=Date.now();
+      let success=false;
+      try{
+        if(args.at(-1)?.signal?.aborted)throw Error('任务排队时已取消');
+        const out=await budget(args.at(-1)?.signal,()=>handler(...args));
+        success=!out.isError;
+        return out;
+      }catch(e){return fail(e)}
+      finally{
+        const fields={...ctx.getStore(),ms:Date.now()-start};
+        if(success)log.info('tool.ok',fields);else log.warn('tool.fail',fields);
       }
-    };
-    return origTool(name, ...rest);
+    }));
+    return orig(name,...rest);
   };
+  return registered;
 }

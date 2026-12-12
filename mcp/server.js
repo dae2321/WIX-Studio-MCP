@@ -32,6 +32,8 @@
  *      同时 global.css 里的 nth-of-type 序号会整体错位，需要同步更新。
  *   4) ds.publish() 之后编辑器标签会被关闭，后续操作先调 wix_reopen_editor。
  */
+import { identity, choose, matches, waitForPage } from "./lib/guard.mjs";
+import { registerStudio } from "./lib/studio.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -72,23 +74,28 @@ let editorFrame = null;
 
 async function connect() {
   if (browser && browser.isConnected()) return browser;
-  browser = await chromium.connectOverCDP(CDP_URL, { timeout: 15000 });
+  try {
+    browser = await chromium.connectOverCDP(CDP_URL, { timeout: 15000 });
+  } catch (error) {
+    if (/ETIMEDOUT|Timeout/i.test(error?.message)) throw Error("CDP 连接超时，请检查专用 Edge 端口以及当前沙箱的本机网络权限");
+    if (!String(error?.message).includes("ECONNREFUSED")) throw error;
+    throw new Error("Wix Studio 的 CDP 端口未监听。运行 mcp/start-edge.ps1 启动专用 Edge，或检查 WIX_CDP_URL 是否匹配当前端口。", { cause: error });
+  }
   return browser;
 }
 
-async function findEditorPage() {
+function matchesEditorTarget(url,target=EDITOR_URL){return matches(url,target)}
+async function findEditorPage(){
   await connect();
-  for (const ctx of browser.contexts()) {
-    for (const p of ctx.pages()) {
-      if (/editor\.wix\.com/.test(p.url()) && /\/studio\//.test(p.url())) return p;
-    }
-  }
-  return null;
+  return choose(browser.contexts().flatMap(ctx=>ctx.pages()),null,EDITOR_URL);
 }
-
 async function ensureFrame() {
+  if(EDITOR_URL&&!identity(EDITOR_URL))throw Error('无效 Wix Studio 目标');
+
   // 快路径：缓存的帧还活着就直接用（绝大多数调用走这里，省掉一次跨进程探测）
-  if (editorFrame && editorPage && !editorPage.isClosed()) return editorFrame;
+  if (browser?.isConnected() && editorFrame && !editorFrame.isDetached() && editorPage && !editorPage.isClosed() && matchesEditorTarget(editorPage.url()) &&
+      await findEditorPage()===editorPage &&
+      await editorFrame.evaluate(()=>!!window.documentServices && window.didLoadDocumentServices===true).catch(()=>false)) return editorFrame;
 
   await connect();
   editorPage = await findEditorPage();
@@ -107,7 +114,7 @@ async function ensureFrame() {
     if (f) {
       try {
         const ok = await f.evaluate(() => !!window.documentServices && window.didLoadDocumentServices === true);
-        if (ok) { editorFrame = f; return f; }
+        if (ok && matchesEditorTarget(editorPage.url())) { editorFrame = f; return f; }
       } catch (e) { lastErr = e; }
     }
     await editorPage.waitForTimeout(250);
@@ -223,7 +230,7 @@ async function pageChildIds() {
 
 // ---- 公共辅助（实现见 lib/wix-helpers.mjs）--------------------------------
 const server = new McpServer({ name: "wix-studio-mcp", version: VERSION });
-wrapTools(server);
+const registered = wrapTools(server);
 
 // ---------------------------------------------------------------------------
 // 会话
@@ -276,12 +283,14 @@ server.tool(
       await connect();
       const target = url || EDITOR_URL;
       if (!target) throw new Error(EDITOR_URL_HINT);
-      let page = await findEditorPage();
+      if (!matchesEditorTarget(target, target)) throw new Error("请提供 Wix Studio 编辑器 URL");
+      let page = choose(browser.contexts().flatMap(ctx=>ctx.pages()),null,target);
       if (!page) {
         const ctx = browser.contexts()[0];
         page = await ctx.newPage();
+        await page.goto(target, { waitUntil: "domcontentloaded", timeout: 90000 });
       }
-      await page.goto(target, { waitUntil: "domcontentloaded", timeout: 90000 });
+      EDITOR_URL = target;
       editorPage = page;
       editorFrame = null;
       const frame = await ensureFrame();
@@ -474,8 +483,7 @@ server.tool(
   async ({ pageId }) => {
     try {
       const res = await dsEval(`
-        ds.pages.navigateTo(${JSON.stringify(pageId)});
-        await sleep(1500);
+        await (${waitForPage.toString()})(ds,${JSON.stringify(pageId)});
         await ds.waitForChangesAppliedAsync();
         return { currentPageId: ds.pages.getCurrentPageId() };`);
       return ok(res);
@@ -1264,6 +1272,188 @@ server.tool(
   }
 );
 
+server.tool(
+  "wix_mobile_section_recipe",
+  "手机端区块配方：文字与按钮居中、增加留白、首图在上文字在下。仅作用于指定区块。调用前切到手机画布。",
+  {
+    sectionId: z.string().regex(/^comp-[\w-]+$/),
+    recipe: z.enum(["center", "spacing", "image-above"]),
+    paddingTop: z.number().int().min(0).max(200).optional(),
+    paddingBottom: z.number().int().min(0).max(200).optional(),
+    contentId: z.string().regex(/^comp-[\w-]+$/).optional(),
+    zoomPercent: z.number().int().min(100).max(180).default(100),
+    focusPercent: z.number().int().min(0).max(100).default(65),
+    dryRun: z.boolean().default(false)
+  },
+  async args => {
+    if (args.recipe === "image-above" && !args.contentId) return fail(new Error("image-above 需要区块内的文字容器 contentId"));
+    let backupFile, cssBackup;
+    try {
+      const before = await dsEval(`
+        const a=${JSON.stringify(args)}, el=document.getElementById(a.sectionId);
+        if(innerWidth>750 || !el?.matches("main > section") || !el.getBoundingClientRect().height) throw Error("请切到手机画布并指定可见区块");
+        const w=ds.wixCode.fileSystem, root=w.getRoots().styles;
+        const file=root&&Object.values(await w.getChildren(root)).find(x=>x.name==="global.css");
+        if(a.recipe!=="spacing"&&!file) throw Error("站点没有 styles/global.css");
+        if(a.contentId&&!el.contains(document.getElementById(a.contentId))) throw Error("文字容器不在指定区块");
+        return { css:file?String(await w.readFile(file)):null };
+      `);
+      if (!args.dryRun) backupFile = await snapshotState([args.sectionId, ...(args.contentId ? [args.contentId] : [])], "layout", "mobile-recipe");
+      if (!args.dryRun && args.recipe !== "spacing") {
+        cssBackup = path.join(STATE_DIR, "mobile-recipe-" + Date.now() + ".css");
+        fs.writeFileSync(cssBackup, before.css, { flag: "wx" });
+      }
+      const result = await dsEval(String.raw`
+        const a=${JSON.stringify(args)}, oldCss=${JSON.stringify(before.css)};
+        const ranges=ds.breakpoints.get(ds.pages.getReference(__curPage()));
+        const variant=ranges?.pointers[ranges.values.findIndex(x=>x.max===750)];
+        if(!variant) throw Error("未找到手机断点");
+        const base=id=>({id,type:"DESKTOP"});
+        const ref=id=>ds.variants.getPointerWithVariants(base(id),variant);
+        const section=document.getElementById(a.sectionId);
+        if(!section?.matches("main > section") || innerWidth>750) throw Error("区块或画布已变化");
+        const px=value=>({type:"px",value});
+        const layout=structuredClone(ds.responsiveLayout.get(ref(a.sectionId)));
+        if(!layout?.containerLayout) throw Error("区块没有可编辑的手机布局");
+        const scope='main > section:has(> [data-motion-part="BG_LAYER '+a.sectionId+'"])';
+        let rules="";
+        if(a.recipe==="center"){
+          rules=scope+' :is(h1,h2,h3,h4,p) {text-align:center !important;}\n'+scope+
+            ' div:has(> a [data-testid="stylablebutton-label"], > a[data-testid="linkElement"]) {align-self:center !important;justify-self:center !important;margin-inline:auto !important;}';
+        } else {
+          layout.containerLayout.padding ||= {};
+          layout.containerLayout.padding.top=px(a.paddingTop??36);
+          layout.containerLayout.padding.bottom=px(a.paddingBottom??36);
+        }
+        let group;
+        if(a.recipe==="image-above"){
+          const image=ds.components.design.get(base(a.sectionId))?.background?.mediaRef;
+          if(!image?.uri || !/^[\w~.-]+$/.test(image.uri) || !image.width || !image.height) throw Error("区块需要原生 Wix 横幅图片");
+          if(layout.containerLayout.rows?.length!==1) throw Error("上图下文配方需要单行区块");
+          group=structuredClone(ds.responsiveLayout.get(ref(a.contentId)));
+          if(!group?.itemLayout) throw Error("文字容器需要手机布局");
+          layout.componentLayout.minHeight=px(0);
+          layout.containerLayout.rows[0]={type:"MinMaxSize",min:{type:"maxContent"},max:{type:"auto"}};
+          layout.containerLayout.padding.top={type:"percentage",value:image.height/image.width*a.zoomPercent};
+          group.itemLayout.alignSelf="start";
+          group.itemLayout.margins ||= {};
+          group.itemLayout.margins.top=px(a.paddingTop??28);
+          const layer=scope+' > [data-hook="bgLayers"]';
+          rules=layer+' {background:#09131c url("https://static.wixstatic.com/media/'+image.uri+'") '+a.focusPercent+'% top / '+a.zoomPercent+'% auto no-repeat !important;}\n'+
+            layer+' > [data-motion-part^="BG_MEDIA"] {visibility:hidden !important;}';
+        }
+        if(a.dryRun) return { dryRun:true,width:innerWidth,sectionId:a.sectionId,recipe:a.recipe,padding:layout.containerLayout.padding,rules };
+        if(rules){
+          const w=ds.wixCode.fileSystem, f=Object.values(await w.getChildren(w.getRoots().styles)).find(x=>x.name==="global.css");
+          if(String(await w.readFile(f))!==oldCss) throw Error("global.css 已被其他操作更新");
+          const marker="/* wix-mobile-recipe "+a.sectionId+" "+a.recipe+" */",end="/* end "+a.sectionId+" "+a.recipe+" */";
+          const start=oldCss.indexOf(marker), stop=oldCss.indexOf(end,start);
+          if(start>=0&&stop<start) throw Error("旧配方缺少结束标记");
+          const remaining=start<0?oldCss:oldCss.slice(0,start)+oldCss.slice(stop+end.length);
+          await w.writeFile(f,remaining.trimEnd()+"\n\n"+marker+"\n@media (max-width:750px) {\n"+rules+"\n}\n"+end+"\n");
+          await w.flush();await ds.customCSS.refresh();
+        }
+        if(a.recipe!=="center") await ds.responsiveLayout.update(ref(a.sectionId),layout);
+        if(group) await ds.responsiveLayout.update(ref(a.contentId),group);
+        await ds.waitForChangesAppliedAsync();
+        const heading=section.querySelector("h1,h2,h3");
+        return { width:innerWidth,height:Math.round(section.getBoundingClientRect().height),
+          headingAlign:heading&&getComputedStyle(heading).textAlign,
+          backgroundSize:getComputedStyle(section.querySelector('[data-hook="bgLayers"]')||section).backgroundSize,
+          padding:ds.responsiveLayout.get(ref(a.sectionId))?.containerLayout?.padding };
+      `);
+      return ok({ ...result, backupFile: backupFile || null, cssBackup: cssBackup || null });
+    } catch (error) {
+      return fail(new Error(error.message + (backupFile ? "；布局备份：" + backupFile : "") + (cssBackup ? "；CSS 备份：" + cssBackup : "")));
+    }
+  }
+);
+
+
+server.tool(
+  "wix_resize_buttons",
+  "批量调整当前画布断点中的按钮宽度。自动备份，回读配置和画布尺寸，并检查文字留白。saveDraft=true 时仅在全部验证通过后请求保存草稿。",
+  {
+    buttons: z.array(z.object({
+      componentId: z.string().min(1),
+      widthPx: z.number().finite().int().min(44).max(600)
+    })).min(1).max(20),
+    breakpoint: z.enum(["mobile", "tablet", "desktop"]),
+    saveDraft: z.boolean().default(false)
+  },
+  async ({ buttons, breakpoint, saveDraft }) => {
+    const ids = buttons.map(button => button.componentId);
+    if (new Set(ids).size !== ids.length) return fail(new Error("组件 ID 不可重复"));
+    let backupFile;
+    try {
+      backupFile = await snapshotState(ids, "layout", "resize-buttons");
+      const result = await dsEval(`
+        const requested = ${JSON.stringify(buttons)};
+        const expected = ${JSON.stringify(breakpoint)};
+        const width = innerWidth;
+        const active = width <= 750 ? "mobile" : width <= 1000 ? "tablet" : "desktop";
+        if (active !== expected) throw new Error("画布当前为 " + active + "，请先切换至 " + expected);
+        const ranges = ds.breakpoints.get(ds.pages.getReference(__curPage()));
+        const variant = ranges?.pointers[ranges.values.findIndex(x => x.max === (active === "mobile" ? 750 : 1000))];
+        if (active !== "desktop" && !variant) throw new Error("找不到相应断点");
+        function measure(id) {
+          const el = document.getElementById(id);
+          const anchor = el?.querySelector("a,button");
+          if (!anchor || !anchor.getBoundingClientRect().width) return null;
+          const box = anchor.getBoundingClientRect();
+          const label = anchor.querySelector('[data-testid="stylablebutton-label"]') || anchor;
+          const range = document.createRange();
+          range.selectNodeContents(label);
+          const line = range.getBoundingClientRect();
+          return { width: Math.round(box.width), left: Math.round(line.left - box.left),
+            right: Math.round(box.right - line.right), href: anchor.getAttribute("href") };
+        }
+        const plan = [];
+        for (const item of requested) {
+          const ref = await __ref(item.componentId);
+          const ptr = active === "desktop" ? ref : ds.variants.getPointerWithVariants(ref, variant);
+          const layout = ds.responsiveLayout.get(ptr);
+          const before = measure(item.componentId);
+          if (!layout || !before || !/button/i.test(ds.components.getType(ref))) {
+            throw new Error("找不到可见按钮或该断点的按钮布局：" + item.componentId);
+          }
+          plan.push({ ...item, ptr, layout, before });
+        }
+        const results = [];
+        for (const item of plan) {
+          try {
+            const previous = item.layout.componentLayout?.width;
+            const changed = previous?.type !== "px" || previous?.value !== item.widthPx;
+            if (changed) {
+              const next = structuredClone(item.layout);
+              next.componentLayout ||= {};
+              next.componentLayout.width = { type: "px", value: item.widthPx };
+              await ds.responsiveLayout.update(item.ptr, next);
+              await ds.waitForChangesAppliedAsync();
+              await sleep(150);
+            }
+            const stored = ds.responsiveLayout.get(item.ptr)?.componentLayout?.width;
+            const after = measure(item.componentId);
+            const verified = stored?.type === "px" && stored.value === item.widthPx &&
+              !!after && Math.abs(after.width - item.widthPx) <= 2 &&
+              after.left >= 0 && after.right >= 0 && after.href === item.before.href;
+            results.push({ componentId: item.componentId, changed, verified, before: item.before, after, stored });
+          } catch (error) {
+            results.push({ componentId: item.componentId, verified: false, error: error.message });
+          }
+        }
+        return { breakpoint: active, canvasWidth: innerWidth, results };
+      `);
+      const verified = result.results.every(item => item.verified);
+      if (saveDraft && verified) await dsEval(`await ds.waitForChangesAppliedAsync(); await ds.save(); return true;`);
+      return ok({ ...result, backupFile, verified, saveRequested: saveDraft && verified, persistenceVerified: false });
+    } catch (e) {
+      return fail(new Error(e.message + (backupFile ? "。布局备份：" + backupFile : "")));
+    }
+  }
+);
+
+
 // ---- 断点级布局（手机/平板）-----------------------------------------------
 // 实测结论（2026-12-11）：
 // 1) 断点布局不在 ds.responsiveLayout.get(桌面ref) 里，而在 serialize().scopedLayouts[变体id]。
@@ -1330,80 +1520,68 @@ server.tool(
 
 server.tool(
   "wix_update_breakpoint_layout",
-  "按断点写布局（修复手机端固定行高/多余空白的唯一可行路径）。\nrowsAuto=true 把行高改回 minmax(max-content,auto)；minHeightPx=0 清掉固定最小高。\n不传 variantId 则同时写入该组件所有非桌面断点。写入前自动快照。",
+  "按断点写布局（修复手机端固定行高/多余空白的唯一可行路径）。\nrowsAuto=true 保留行数并恢复内容自适应；rowMinPx 按原行顺序更新最小高度，null 保留该行；minHeightPx=0 清掉固定最小高。\n不传 variantId 则同时写入该组件所有非桌面断点。写入前自动快照。",
   {
     componentId: z.string(),
     variantId: z.string().optional(),
     rowsAuto: z.boolean().optional(),
+    rowMinPx: z.array(z.number().finite().nonnegative().nullable()).min(1).optional(),
     minHeightPx: z.number().optional(),
     heightAuto: z.boolean().optional(),
     alignSelf: z.enum(["start", "center", "end", "stretch"]).optional()
   },
-  async ({ componentId, variantId, rowsAuto, minHeightPx, heightAuto, alignSelf }) => {
+  async ({ componentId, variantId, rowsAuto, rowMinPx, minHeightPx, heightAuto, alignSelf }) => {
     try {
+      if (rowsAuto && rowMinPx) throw new Error("rowsAuto 与 rowMinPx 不能同时使用");
       const backupFile = await snapshotState([componentId], "layout", "breakpoint");
       const res = await dsEval(`
         const ref = await __ref(${JSON.stringify(componentId)});
         const pageId = ref.pageId || __curPage();
         const wantVariant = ${JSON.stringify(variantId || "")};
+        const rowMinPx = ${JSON.stringify(rowMinPx ?? null)};
         const rowsAuto = ${rowsAuto === true};
         const minHeightPx = ${minHeightPx === undefined ? "null" : JSON.stringify(minHeightPx)};
         const heightAuto = ${heightAuto === true};
         const alignSelf = ${JSON.stringify(alignSelf || "")};
 
-        let ser = null;
-        try { ser = ds.components.serialize(ref); } catch (e) { }
-        const referred = (ser && ser.referredVariants) || {};
-        let affecting = {};
-        try { affecting = ds.components.variants.getAllAffectingVariantsGroupedByVariantType(ref) || {}; } catch (e) { }
-        const cands = [];
-        for (const k of Object.keys(affecting)) for (const v of (affecting[k] || [])) cands.push(v);
-        for (const k of Object.keys(referred)) cands.push({ id: k, type: 'variants', pageId });
-
-        const targets = [];
-        const seen = {};
-        for (const v of cands) {
-          if (!v || !v.id || seen[v.id]) continue;
-          if (wantVariant && v.id !== wantVariant) continue;
-          seen[v.id] = 1;
-          targets.push(v.id);
-        }
-        if (wantVariant && !targets.length) return { error: '断点不存在: ' + wantVariant, available: Object.keys(referred) };
+        const ranges = ds.breakpoints.get(ds.pages.getReference(pageId));
+        const targets = (ranges?.pointers || []).filter((pointer, index) => {
+          const max = ranges.values[index]?.max;
+          return Number.isFinite(max) && max < 2147483647 && (!wantVariant || pointer.id === wantVariant);
+        });
+        if (!targets.length) throw new Error('没有匹配的页面自定义断点：' + wantVariant);
 
         const results = [];
-        for (const vid of targets) {
-          const ptr = ds.components.variants.getPointer(ref, { id: vid, type: 'variants', pageId });
+        for (const variant of targets) {
+          const vid = variant.id;
+          const ptr = ds.variants.getPointerWithVariants(ref, variant);
           const before = ds.responsiveLayout.get(ptr);
           if (!before) { results.push({ variantId: vid, error: '读不到该断点布局（可能被 pin 住）' }); continue; }
           const next = JSON.parse(JSON.stringify(before));
-          if (rowsAuto) next.containerLayout.rows = [{ type: 'MinMaxSize', min: { type: 'maxContent' }, max: { type: 'auto' } }];
-          next.componentLayout = next.componentLayout || {};
+          const rows = next.containerLayout?.rows;
+          if ((rowsAuto || rowMinPx) && (!rows?.length || (rowMinPx && rowMinPx.length !== rows.length))) {
+            results.push({ variantId: vid, applied: false, error: '行数与容器当前网格不符' });
+            continue;
+          }
+          if (rowsAuto) next.containerLayout.rows = rows.map(() => ({ type: 'MinMaxSize', min: { type: 'maxContent' }, max: { type: 'auto' } }));
+          if (rowMinPx) next.containerLayout.rows = rows.map((row, index) => rowMinPx[index] === null ? row : ({
+            type: 'MinMaxSize', min: { type: 'px', value: rowMinPx[index] }, max: { type: 'auto' }
+          }));
+          next.componentLayout ||= {};
           if (minHeightPx !== null) next.componentLayout.minHeight = { type: 'px', value: minHeightPx };
           if (heightAuto) next.componentLayout.height = { type: 'auto' };
-          if (alignSelf) { next.itemLayout = next.itemLayout || {}; next.itemLayout.alignSelf = alignSelf; }
+          if (alignSelf) { next.itemLayout ||= {}; next.itemLayout.alignSelf = alignSelf; }
 
-          // pin 住的断点会静默吞写入，先 unpin
-          let unpinned = false;
-          try { ds.responsiveLayout.unpin(ptr); unpinned = true; } catch (e) { }
-          try { ds.components.layout.update(ptr, next); } catch (e) { }
-
-          let after = ds.responsiveLayout.get(ptr);
-          const unchanged = after && JSON.stringify(after.containerLayout.rows) === JSON.stringify(before.containerLayout.rows)
-            && JSON.stringify(after.componentLayout.minHeight) === JSON.stringify(before.componentLayout.minHeight);
-          let retried = false;
-          if (unchanged) {
-            try { ds.components.layout.validateAndForceUpdateLayout(ptr, next); } catch (e) { }
-            after = ds.responsiveLayout.get(ptr);
-            retried = true;
-          }
-          results.push({
-            variantId: vid,
-            unpinned,
-            retried,
-            before: { rows: before.containerLayout.rows, minHeight: before.componentLayout.minHeight },
-            after: after ? { rows: after.containerLayout.rows, minHeight: after.componentLayout.minHeight } : null,
-            applied: !!(after && JSON.stringify(after.containerLayout.rows) === JSON.stringify(next.containerLayout.rows))
-          });
+          await ds.responsiveLayout.update(ptr, next);
+          await ds.waitForChangesAppliedAsync();
+          const after = ds.responsiveLayout.get(ptr);
+          const checks = [];
+          if (rowsAuto || rowMinPx) checks.push([after?.containerLayout?.rows, next.containerLayout.rows]);
+          if (minHeightPx !== null) checks.push([after?.componentLayout?.minHeight?.value, minHeightPx]);
+          if (heightAuto) checks.push([after?.componentLayout?.height?.type, 'auto']);
+          if (alignSelf) checks.push([after?.itemLayout?.alignSelf, alignSelf]);
+          const applied = !!after && checks.every(([actual, expected]) => JSON.stringify(actual) === JSON.stringify(expected));
+          results.push({ variantId: vid, applied, before, after });
         }
         try { await ds.waitForChangesAppliedAsync(); } catch (e) { }
         await sleep(800);
@@ -1567,8 +1745,7 @@ server.tool(
       const res = await dsEval(`
         const pid = ${JSON.stringify(pageId || "")} || __curPage();
         const maxDepth = ${maxDepth || 6};
-        ds.pages.navigateTo(pid);
-        await sleep(1500);
+        await (${waitForPage.toString()})(ds,pid);
         const comps = [...document.querySelectorAll('[id^="comp-"]')];
         const items = [];
         for (const el of comps) {
@@ -1738,14 +1915,14 @@ server.tool(
     content: z.string(),
     force: z.boolean().optional().describe("新内容比原文短 50% 以上时必须显式传 true")
   },
-  async ({ path, content, force }) => {
+  async ({ path: filePath, content, force }) => {
     try {
       // 先读旧内容：用于备份 + 体积比对（文件不存在时为 null）
       let before = null;
       try {
         const r = await dsEval(`
           ${FS_HELPERS}
-          const clean = __clean(${JSON.stringify(path)});
+          const clean = __clean(${JSON.stringify(filePath)});
           try {
             const d = await __resolve(clean);
             if (d.directory) return { exists: true, isDir: true };
@@ -1753,7 +1930,7 @@ server.tool(
             return { exists: true, content: String(c) };
           } catch (e) { return { exists: false }; }
         `);
-        if (r && r.isDir) throw new Error("目标是目录，不能当文件写：" + path);
+        if (r && r.isDir) throw new Error("目标是目录，不能当文件写：" + filePath);
         if (r && r.exists) before = r.content;
       } catch (e) {
         if (/目录/.test(String(e.message))) throw e;
@@ -1765,7 +1942,7 @@ server.tool(
       // 防呆：覆盖已有文件且体积骤降，必须 force
       if (before !== null && beforeLen > 200 && afterLen < beforeLen * 0.5 && !force) {
         return fail(new Error(
-          "疑似误覆盖已拦截：" + path + " 新内容 " + afterLen + " 字符，原文 " + beforeLen +
+          "疑似误覆盖已拦截：" + filePath + " 新内容 " + afterLen + " 字符，原文 " + beforeLen +
           " 字符（仅 " + Math.round((afterLen / beforeLen) * 100) + "%）。\n" +
           "wix_write_code 是整文件覆盖，不会追加。\n" +
           "· 想局部改 → 用 wix_code_apply\n" +
@@ -1780,9 +1957,9 @@ server.tool(
         try {
           const backupDir = path.join(STATE_DIR, "code-backups");
           fs.mkdirSync(backupDir, { recursive: true });
-          backupFile = path.join(backupDir, Date.now() + "-" + path.replace(/[\\/]/g, "_") + ".json");
+          backupFile = path.join(backupDir, Date.now() + "-" + filePath.replace(/[\\/]/g, "_") + ".json");
           fs.writeFileSync(backupFile, JSON.stringify({
-            path, savedAt: new Date().toISOString(), content: before
+            path: filePath, savedAt: new Date().toISOString(), content: before
           }, null, 2), "utf8");
           log.info("code.backup", { file: backupFile, length: beforeLen });
         } catch (e) {
@@ -1792,7 +1969,7 @@ server.tool(
 
       const res = await dsEval(`
         ${FS_HELPERS}
-        const clean = __clean(${JSON.stringify(path)});
+        const clean = __clean(${JSON.stringify(filePath)});
         const desc = __fs.getVirtualDescriptor(clean);
         await __fs.writeFile(desc, ${JSON.stringify(content)});
         let readBack = null;
@@ -2360,6 +2537,33 @@ server.tool(
       const want = canvasWidth || 1485;
       const frame = await ensureFrame();
       const page = editorPage;
+      await page.bringToFront();
+      const hook = want <= 750 ? "320-750" : want <= 1000 ? "751-1000" : "1001-up";
+      try {
+        const measure = async () => (await ensureFrame()).evaluate(() => window.innerWidth);
+        const input = page.locator('input[data-hook="text-input-tag"]:not(#wix-code-ide *):not(.nickname-input):visible');
+        const backdrop = page.locator('[class*="dialog-backdrop"]:visible').first();
+        if (await page.locator('[data-hook="preview-size-done-button"]').isVisible() && await backdrop.count()) await backdrop.click({ position: { x: 8, y: 8 }, timeout: 3000 });
+        await page.locator(`[data-hook="breakpoint-${hook}"]`).click({ timeout: 5000 });
+        await page.waitForTimeout(350);
+        let width = await measure();
+        if (width !== want) {
+          await page.locator('[data-hook="preview-size-width-button"]').click({ timeout: 5000 });
+          await input.fill(String(want), { timeout: 5000 });
+          const apply = page.locator('[data-hook="preview-size-done-button"]');
+          if (await apply.isEnabled()) await apply.click({ timeout: 5000 });
+          else await backdrop.click({ position: { x: 8, y: 8 }, timeout: 3000 });
+          for (let attempt = 0; attempt < 12; attempt++) {
+            await page.waitForTimeout(500);
+            width = await measure();
+            if (width === want) break;
+          }
+        }
+        if (width === want) return ok({ requested: want, canvasWidth: width, converged: true, method: "studio-preview-size" });
+        if (want <= 1000) return ok({ requested: want, canvasWidth: width, converged: false, method: "studio-preview-size" });
+      } catch (error) {
+        if (want <= 1000) throw error;
+      }
       const cdp = await page.context().newCDPSession(page);
       const info = await cdp.send("Browser.getWindowForTarget");
       const windowId = info.windowId;
@@ -2400,8 +2604,8 @@ server.tool(
 server.tool(
   "wix_reopen_editor",
   "重新打开 Studio 编辑器并等待 documentServices 就绪。wix_publish 之后编辑器标签通常会被关闭，下一次操作前必须先调用本工具。",
-  {},
-  async () => {
+  { reload: z.boolean().default(false) },
+  async ({ reload }) => {
     try {
       await connect();
       const ctx = browser.contexts()[0];
@@ -2410,6 +2614,7 @@ server.tool(
       if (!existing && !EDITOR_URL) throw new Error(EDITOR_URL_HINT);
       const page = existing || (await ctx.newPage());
       if (!existing) await page.goto(EDITOR_URL, { waitUntil: "domcontentloaded", timeout: 90000 });
+      if (existing && reload) { await page.bringToFront(); await page.reload({ waitUntil: "commit", timeout: 30000 }); }
       editorPage = page;
       editorFrame = null;
       await ensureFrame();
@@ -2635,7 +2840,8 @@ server.tool(
         height: box.h + pad * 2,
         scale: 1
       };
-      const shot = await cdp.send("Page.captureScreenshot", { format: "png", fromSurface: true, clip, captureBeyondViewport: true });
+      const shot = await cdp.send("Page.captureScreenshot", { format: "png", fromSurface: true, clip, captureBeyondViewport: true })
+        .finally(() => cdp.detach().catch(() => {}));
       ensureState();
       const file = path.join(SHOT_DIR, Date.now() + "-" + componentId + ".png");
       fs.writeFileSync(file, Buffer.from(shot.data, "base64"));
@@ -2850,6 +3056,7 @@ server.tool(
   async ({ editorUrl, cdpUrl }) => {
     try {
       const next = readJson(CONFIG_FILE, {});
+      if(editorUrl&&!identity(editorUrl)) throw Error("无效 Wix Studio URL");
       if (editorUrl) { next.editorUrl = editorUrl; EDITOR_URL = editorUrl; }
       if (cdpUrl) next.cdpUrl = cdpUrl;
       writeJson(CONFIG_FILE, next);
@@ -3740,6 +3947,12 @@ const official = registerOfficial(server, { z, ok, fail, cfg });
 // ---------------------------------------------------------------------------
 // 逃生舱
 // ---------------------------------------------------------------------------
+registerStudio({server,z,ok,fail,official,state:STATE_DIR,dsEval,uiPage,ensureFrame,FS_HELPERS,
+  site:()=>identity(EDITOR_URL)?.siteId,
+  activeSite:async()=>{await ensureFrame();const id=identity(editorPage.url())?.siteId;
+    if(!id)throw Error('请指定带 metaSiteId 的编辑器');return id}
+});
+
 server.tool(
   "wix_eval",
   "在 Studio 编辑器渲染帧内执行任意 async JS，ds 为 documentServices。用于扩展未封装的能力。",
@@ -3781,5 +3994,5 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-log.info("server.ready", { version: VERSION, tools: 86, logDir: LOG_DIR });
+log.info("server.ready", { version: VERSION, tools: registered.size, logDir: LOG_DIR });
 

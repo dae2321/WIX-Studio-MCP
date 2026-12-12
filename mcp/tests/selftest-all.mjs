@@ -1,7 +1,11 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
-const cwd = path.join(process.cwd(), 'tools', 'wix-studio-mcp');
+import {fileURLToPath} from 'node:url';
+import {identity} from '../lib/guard.mjs';
+const cwd = fileURLToPath(new URL('../',import.meta.url));
+const site = identity(process.env.WIX_EDITOR_URL)?.siteId;
+if(!site||process.env.WIX_TEST_SITE_ID!==site)throw Error('仅在专用测试站运行，请设置 WIX_EDITOR_URL 和匹配的 WIX_TEST_SITE_ID');
 const child = spawn('node', [path.join(cwd, 'server.js')], {
   cwd, env: { ...process.env, WIX_CDP_URL: 'http://127.0.0.1:9222' }, stdio: ['pipe', 'pipe', 'pipe']
 });

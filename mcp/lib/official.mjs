@@ -1,3 +1,4 @@
+import {gateway,stage} from './gateway.mjs';
 // Wix 官方 MCP 聚合：OAuth 登录 + 远程工具代理 + 连接复用
 // 官方端点是 https://mcp.wix.com/mcp（远程 Streamable HTTP MCP），支持动态客户端注册。
 //
@@ -33,21 +34,21 @@ export function createOfficial({ cfg, z, ok, fail }) {
     });
   }
 
+  // registerOfficial 里的登录流程需要登记/注销回调服务器句柄，
+  // 否则调用被中断时 closeAuthServer() 拿不到它，端口会一直被占。
+  function setAuthServer(srv) { authServer = srv; }
+
   function loadTokens() { return readJson(OAUTH_FILE, null); }
   function saveTokens(t) { writeJson(OAUTH_FILE, t); }
 
   async function postForm(url, params) {
-    const res = await withRetry("oauth.postForm", () =>
-      fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams(params).toString()
-      })
-    );
-    const text = await res.text();
+    const {res,text}=await stage('oauth',25000,async({signal})=>{
+      const res=await fetch(url,{method:'POST',signal,headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(params).toString()});
+      return {res,text:await res.text()};
+    });
     let json = null;
     try { json = JSON.parse(text); } catch (e) { }
-    if (!res.ok) throw new Error(url + " 返回 " + res.status + ": " + text.slice(0, 300));
+    if (!res.ok) throw new Error(url + " 返回 " + res.status + ": " + (json?.error || "OAuth request failed"));
     return json;
   }
 
@@ -61,6 +62,7 @@ export function createOfficial({ cfg, z, ok, fail }) {
       refresh_token: t.refresh_token,
       client_id: t.client_id
     });
+    if(!r?.access_token)throw Error("OAuth refresh did not return an access token");
     const next = Object.assign({}, t, r);
     next.refresh_token = r.refresh_token || t.refresh_token;
     next.expires_at = Date.now() + (r.expires_in ? r.expires_in * 1000 : 3600000);
@@ -68,58 +70,28 @@ export function createOfficial({ cfg, z, ok, fail }) {
     return next.access_token;
   }
 
-  let officialClient = null;
-  async function getOfficialClient(forceNew) {
-    if (officialClient && !forceNew) return officialClient;
-    const token = await ensureAccessToken();
-    // transport 不可复用：connect 内部会自动 start，重试必须整体重建 client + transport，
-    // 否则 SDK 抛 "StreamableHTTPClientTransport already started"。
-    const client = await withRetry("official.connect", async () => {
-      const c = new Client({ name: "wix-studio-gateway", version: VERSION }, { capabilities: {} });
-      const transport = new StreamableHTTPClientTransport(new URL(OFFICIAL_MCP_URL), {
-        requestInit: { headers: { Authorization: "Bearer " + token } }
-      });
-      try {
-        await c.connect(transport);
-        return c;
-      } catch (e) {
-        try { await c.close(); } catch (err) { }
-        throw e; // 交给 withRetry 重建
-      }
+  let officialClient=null,connectedToken=null;
+  function discard(){
+    const old=officialClient;
+    officialClient=null;connectedToken=null;
+    if(old)void old.close().catch(()=>{});
+  }
+  async function getOfficialClient(forceNew){
+    const token=await ensureAccessToken();
+    if(officialClient&&!forceNew&&token===connectedToken)return officialClient;
+    discard();
+    const c=new Client({name:'wix-studio-gateway',version:VERSION},{capabilities:{}});
+    const transport=new StreamableHTTPClientTransport(new URL(OFFICIAL_MCP_URL),{
+      requestInit:{headers:{Authorization:'Bearer '+token}}
     });
-    officialClient = client;
-    log.info("official.connected", { endpoint: OFFICIAL_MCP_URL });
-    return client;
+    const start=Date.now();
+    try{await stage('handshake',28000,options=>c.connect(transport,options))}
+    catch(e){void c.close().catch(()=>{});throw e}
+    officialClient=c;connectedToken=token;
+    log.info('official.connected',{ms:Date.now()-start});
+    return c;
   }
-
-  // 官方调用统一入口。
-  // 关键：SDK 的 transport 一旦连上就不能原地重试（重发会 ECONNRESET / already started），
-  // 所以每次尝试都必须走 getOfficialClient(forceNew) 重新建连。
-  async function officialCall(name, args) {
-    let lastErr = null;
-    const maxAttempts = Number(process.env.WIX_RETRY_MAX || 4);
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const client = await getOfficialClient(attempt > 1);
-        const res = await client.callTool({ name, arguments: args || {} });
-        if (attempt > 1) log.info("official.recovered", { name, attempt });
-        return res;
-      } catch (e) {
-        lastErr = e;
-        if (!isRetryableError(e) || attempt === maxAttempts) {
-          log.warn("official.gaveup", { name, attempt, err: String((e && e.message) || e).slice(0, 140) });
-          throw e;
-        }
-        // 断开旧连接，下一轮强制重建
-        try { if (officialClient) await officialClient.close(); } catch (err) { }
-        officialClient = null;
-        const wait = Math.round(1500 * Math.pow(2, attempt - 1) * (0.75 + Math.random() * 0.5));
-        log.warn("official.retry", { name, attempt, waitMs: wait, err: String((e && e.message) || e).slice(0, 120) });
-        await new Promise((r) => setTimeout(r, wait));
-      }
-    }
-    throw lastErr;
-  }
+  const officialCall=(name,args)=>gateway(name,args,{connect:getOfficialClient,discard,log,retryable:isRetryableError});
 
   // 工具清单缓存：授权后官方工具集合几乎不变，而拉一次要建 TLS 连接（10~20s）。
   // 缓存到 .state/official-tools.json，默认 24 小时或强制刷新时重拉。
@@ -153,33 +125,14 @@ export function createOfficial({ cfg, z, ok, fail }) {
       const hit = readToolsCache(false);
       if (hit) return { tools: hit.tools, cached: true, cachedAt: new Date(hit.cachedAt).toISOString() };
     }
-    let lastErr = null;
-    const maxAttempts = Number(process.env.WIX_RETRY_MAX || 4);
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const client = await getOfficialClient(attempt > 1);
-        const list = await client.listTools();
-        writeToolsCache(list);
-        return list;
-      } catch (e) {
-        lastErr = e;
-        if (!isRetryableError(e) || attempt === maxAttempts) {
-          // 拉取失败时回退到过期缓存，总比直接失败好
-          const stale = readToolsCache(true);
-          if (stale) {
-            log.warn("official.toolsCacheStale", { age: Date.now() - stale.cachedAt });
-            return { tools: stale.tools, cached: true, stale: true, cachedAt: new Date(stale.cachedAt).toISOString() };
-          }
-          throw e;
-        }
-        try { if (officialClient) await officialClient.close(); } catch (err) { }
-        officialClient = null;
-        const wait = Math.round(1500 * Math.pow(2, attempt - 1) * (0.75 + Math.random() * 0.5));
-        log.warn("official.retry", { name: "listTools", attempt, waitMs: wait, err: String((e && e.message) || e).slice(0, 120) });
-        await new Promise((r) => setTimeout(r, wait));
-      }
+    try{
+      const list=await officialCall('listTools');
+      writeToolsCache(list);return list;
+    }catch(e){
+      const stale=opts?.requireLive?null:readToolsCache(true);
+      if(!stale)throw e;
+      return {tools:stale.tools,cached:true,stale:true,cachedAt:new Date(stale.cachedAt).toISOString()};
     }
-    throw lastErr;
   }
 
   function openBrowser(url) {
@@ -192,12 +145,12 @@ export function createOfficial({ cfg, z, ok, fail }) {
   async function closeAll() {
     await closeAuthServer();
     try { if (officialClient) await officialClient.close(); } catch (e) { }
-    officialClient = null;
+    officialClient = null;connectedToken=null;
   }
 
   return {
     OFFICIAL_MCP_URL, AUTH_BASE, OAUTH_PORT,
-    closeAuthServer, loadTokens, saveTokens, ensureAccessToken, postForm,
+    closeAuthServer, setAuthServer, loadTokens, saveTokens, ensureAccessToken, postForm,
     getOfficialClient, officialCall, officialListTools, openBrowser, closeAll,
     get client() { return officialClient; }
   };
@@ -229,7 +182,8 @@ export function registerOfficial(server, { z, ok, fail, cfg }) {
           endpoint: O.OFFICIAL_MCP_URL
         };
         if (probe) {
-          const list = await O.officialListTools();
+          const list = await O.officialListTools({refresh:true,requireLive:true});
+          out.live = true;
           out.officialToolCount = (list.tools || []).length;
         }
         return ok(out);
@@ -287,7 +241,7 @@ export function registerOfficial(server, { z, ok, fail, cfg }) {
         const code = await new Promise((resolve, reject) => {
           let timer = null;
           let srvRef = null;
-          const done = (fn, val) => { clearTimeout(timer); try { srvRef && srvRef.close(); } catch (e) { } fn(val); };
+          const done = (fn, val) => { clearTimeout(timer); try { srvRef && srvRef.close(); } catch (e) { } O.setAuthServer(null); fn(val); };
           const srv = http.createServer((req, res) => {
             const u = new URL(req.url, "http://127.0.0.1:" + O.OAUTH_PORT);
             if (u.pathname !== "/callback") { res.writeHead(404); res.end("not found"); return; }
@@ -299,6 +253,9 @@ export function registerOfficial(server, { z, ok, fail, cfg }) {
             else done(resolve, c);
           });
           srvRef = srv;
+          // 必须登记到模块级句柄，否则调用被中断后 closeAuthServer() 关不掉它，
+          // 端口会一直被占着，下一次 login 报 EADDRINUSE。
+          O.setAuthServer(srv);
           srv.on("error", (e) => {
             if (e && e.code === "EADDRINUSE") {
               done(reject, new Error("端口 " + O.OAUTH_PORT + " 被占用，无法接收授权回调。先执行 wix_auth_logout，或用 config.oauthPort 换一个端口。"));
@@ -384,7 +341,13 @@ export function registerOfficial(server, { z, ok, fail, cfg }) {
       try {
         const res = await O.officialCall(name, args);
         const parts = (res.content || []).filter((c) => c.type === "text").map((c) => c.text);
-        return ok({ tool: name, isError: !!res.isError, text: parts.join("\n").slice(0, 12000) });
+        const raw = parts.join("\n");
+        const result = { tool: name, isError: !!res.isError, text: raw.slice(0, 12000), truncated: raw.length > 12000 };
+        if (name === "CallWixSiteAPI" && !result.isError && raw.length <= 512000) {
+          try { result.data = JSON.parse(raw.replace(/^Wix Site API call successful:\s*/, "")); }
+          catch { /* Non-JSON responses retain their original text. */ }
+        }
+        return ok(result);
       } catch (e) { return fail(e); }
     }
   );

@@ -17,7 +17,7 @@ export const BACKUP_DIR = path.join(STATE_DIR, "code-backups");
 // 布局快照：responsiveLayout.update 不进编辑器撤销历史，只能靠这里回滚
 export const LAYOUT_DIR = path.join(STATE_DIR, "layout-backups");
 
-export const VERSION = "1.2.1";
+export const VERSION = "1.6.0";
 
 export function ensureState() {
   for (const d of [STATE_DIR, SHOT_DIR, LOG_DIR, BACKUP_DIR, LAYOUT_DIR]) {

@@ -381,3 +381,165 @@ Banner 容器     <宽>×<高>          （背景图按容器比例裁切，加�
 | 布局或样式改错要回滚 | `wix_layout_restore`（先 `{}` 列快照，再 `dryRun` 试算） |
 | 发布后继续操作 | `wix_reopen_editor` |
 | 兜底 | `wix_eval`（直接跑 documentServices） |
+
+## 11. 从零搭站点骨架：add 不可用，只能 duplicate（2026-12-12 实测）
+
+这是搭整站时最先撞上的坑，读一遍能省掉一小时。
+
+| API | 行为 | 结论 |
+|---|---|---|
+| `ds.components.add(type, parent)` | 返回 `{id}` 看起来成功，但 `getAllComponents()` 数量不变、DOM 里也没有 | **无效**，不要用 |
+| `ds.components.addAndAdjustLayout(...)` | 同上，返回 id 但不落盘 | 无效 |
+| `ds.importExport.components.wml.add(...)` | 同上 | 无效 |
+| `ds.importExport.pages.wml.add(...)` | 返回新 pageId，但页面不出现在 `getPagesData()` | 无效 |
+| `ds.transactions.run/tx` 包住 add | 依然不落盘 | 无效 |
+| **`ds.components.duplicate(ref, parent)`** | 真实创建，`getAllComponents()` +1，DOM 立即可见 | **唯一可用的创建方式** |
+| **`ds.components.remove(ref)`** | 真实删除 | 可用 |
+| **`ds.pages.add(title)` / `ds.pages.duplicate(pageId, title)`** | 真实建页 | 可用 |
+
+因此搭骨架的正确姿势是：**先找模板组件 → duplicate 到目标容器 → 改 data/style/layout**。
+页脚版权文本（`comp-kd5pdf7t` 这类）是最稳定的富文本模板，因为每站必有。
+
+### duplicate 出来的组件必须改两处，否则尺寸不对
+
+```js
+const nx = JSON.parse(JSON.stringify(await ds.components.responsiveLayout.get(ref)));
+nx.componentLayout.width = { type: 'percentage', value: 100 };  // 模板常带 62.5%，会让子项只有列宽的 62.5%
+nx.componentLayout.maxWidth = { type: 'px', value: 99999 };
+nx.itemLayout.gridArea = area;                                   // 放到指定行列
+nx.itemLayout.alignSelf = 'start';
+nx.itemLayout.justifySelf = 'stretch';
+await ds.components.responsiveLayout.update(ref, nx);
+```
+
+### 富文本模板自带 textAlign:center
+
+不清掉会让整页文字居中：
+
+```js
+const st = ds.components.style.get(ref);
+const sn = JSON.parse(JSON.stringify(st)); delete sn.id;
+sn.style.properties = { ...sn.style.properties, textAlign: 'left' };
+sn.style.propertiesSource = { ...sn.style.propertiesSource, textAlign: 'value' };
+ds.components.style.update(ref, sn);
+```
+
+### 重命名页面不能用 duplicate 的第二个参数
+
+`ds.pages.duplicate(pageId, 'Feature')` 的标题不生效（仍叫 Home）。正确做法：
+
+```js
+const d = ds.pages.data.get(newPageId);
+ds.pages.data.update(newPageId, { ...d, title: 'Feature', pageTitleSEO: 'Feature' });
+```
+
+复制页面会**自动往主导航加菜单项**，五个页面复制完导航就是五栏，不用手工建。
+
+## 12. 区块背景必须同时改 style 和 design
+
+只写 `components.style.update` 的 `bg` / `alpha-bg`，`getComputedStyle(section).backgroundColor`
+已经是新颜色了，但画面上仍是白的——因为渲染层还有一个白底 div：
+
+```
+section#comp-xxx          ← backgroundColor 是新色
+└ div#bgLayers_comp-xxx   ← 透明
+  └ div                    ← 白色！颜色来自 components.design.background.color
+```
+
+两处都要写：
+
+```js
+// 1) style
+const s = ds.components.style.get(secRef);
+const n = JSON.parse(JSON.stringify(s)); delete n.id;
+n.style.properties = { ...n.style.properties, bg: color, 'alpha-bg': '1' };
+n.style.propertiesSource = { ...n.style.propertiesSource, bg: 'value', 'alpha-bg': 'value' };
+ds.components.style.update(secRef, n);
+
+// 2) design（关键，漏了就一直是白底）
+const d = ds.components.design.get(secRef);
+const dn = JSON.parse(JSON.stringify(d));
+dn.background.color = color;
+dn.background.colorOpacity = 1;
+dn.background.colorOverlay = '';
+dn.background.colorOverlayOpacity = 0;
+ds.components.design.update(secRef, dn);
+```
+
+注意：`delete n.id` 后再回写，否则会污染样式对象。
+
+## 13. 富文本内联样式的白名单（决定还原精度）
+
+往 `data.text` 写 HTML 后，编译器会清洗掉一部分属性。实测：
+
+| 属性 | 结果 |
+|---|---|
+| `font-size` / `color` / `font-family` / `font-weight` / `line-height` / `letter-spacing` | ✅ 精确生效 |
+| `text-align` / `text-transform` / `margin` / `padding` | ✅ 生效 |
+| `background` / `border` / `border-radius` / `box-sizing` | ✅ 生效 |
+| `display:flex` / `display:block` / `display:grid` | ✅ 保留 |
+| **`gap`** | ❌ 被剥离 |
+| **`justify-content` / `align-items`** | ❌ 被剥离 |
+| **`flex-wrap` / `flex: 1 1 auto` 简写** | ❌ 被剥离 |
+| **`grid-template-columns`** | ❌ 被剥离 |
+| **`class` 属性 / `<style>` 标签** | ❌ 整个移除 |
+
+**推论**：复杂多列布局不要指望富文本内联样式，两条可靠路径：
+
+1. **原生网格**：区块 `containerLayout.columns` + 子项 `gridArea`（桌面精确，手机需另写断点）
+2. **`<table>` 布局**：`table` / `tr` / `td` 不会被清洗，`table-layout:fixed` + `width:33.33%`
+   就能做等宽三列，且窄屏自然压缩。做「三卡片一排」这类结构最省事。
+
+## 14. 移动端断点写入的正确入口（之前一直写不进去的根因）
+
+失败过的写法（全部静默失败，不抛错）：
+
+- `ds.components.variants.getPointer(ref, {id, type:'variants'})`
+- `ds.components.variants.getPointer(ref, {id, type:'BreakpointRange'})`
+- `ds.components.layout.update(ptr, data)`
+- `ds.responsiveLayout.update(ptr, data)`（ptr 来路不对时同样无效）
+
+**唯一可用组合**：
+
+```js
+const bp = ds.breakpoints.get(ds.pages.getReference(pageId));   // 必须传页面 ref
+const idx = bp.values.findIndex(v => Number.isFinite(v.max) && v.max < 800); // 找手机断点
+const ptr = ds.variants.getPointerWithVariants(compRef, bp.pointers[idx]);   // 注意 API 名不同
+try { ds.responsiveLayout.unpin(ptr); } catch (e) {}
+const base = JSON.parse(JSON.stringify(ds.responsiveLayout.get(compRef))); // 桌面数据做基底
+delete base.id;
+base.containerLayout.padding = { top:{type:'spx',value:48}, bottom:{type:'spx',value:48},
+                                 left:{type:'spx',value:24}, right:{type:'spx',value:24} };
+base.containerLayout.rows = base.containerLayout.rows.map(() => ({ type:'MinMaxSize', min:{type:'auto'}, max:{type:'auto'} }));
+ds.responsiveLayout.update(ptr, base);
+```
+
+要点：
+
+- `ds.breakpoints.get()` **必须传页面 ref**，不传会报 `Cannot read properties of undefined (reading 'id')`。
+- 断点变体 ID 是**每个页面各自一套**。批量处理多页时不能复用首页的 variantId，
+  必须每页重新 `ds.breakpoints.get(该页ref)`，否则后面几页全部写不进去（踩过）。
+- 写入后 `ds.responsiveLayout.get(ptr)` 能读回新值，DOM 也会响应（区块高度立即变化）。
+  但 `update()` 的返回值可能是 `null`/`false`，**不要用它判断成败**，要看回读值和 DOM。
+- 页面切换后要 `await sleep(3500~4500)` 再取断点，否则拿到的是上一页的数据。
+
+## 15. 已搭建成果（Beyond the Classroom，5 页）
+
+用 `skill/scripts/` 下这套脚本一次成型，可作为同类模板：
+
+| 脚本 | 作用 |
+|---|---|
+| `wixcdp.mjs` | 轻量 CLI：`status` / `structure` / `audit` / `shot` / `texts` / `eval`，支持 `--site=<metaSiteId>` 多开选站点 |
+| `wixbuild.mjs` | 搭建底座：`state` / `sections` / `dump` / `dup-section` / `del` / `exec` |
+| `site-content.mjs` | 站点内容与设计令牌（配色 / 字号 / 卡片 / 占位块），改内容只改这个文件 |
+| `wixsite.mjs` | 首页生成：`build <pageKey>` / `pages` / `goto` / `save` / `shot` |
+| `wixarticles.mjs` | 文章页生成：`run <key> <pageId>` |
+
+关键实现约定：
+
+- 区块模板复用页面上第一个 Section；`newSection()` = duplicate + 清空子项 + 配网格 + 重排行号。
+- `addText()` 内部封装了 duplicate 富文本 → 等 `responsiveLayout` 就绪（轮询 20×300ms）
+  → 改 gridArea/宽度 → 强制左对齐 → 写 HTML。
+- 新组件创建后 `responsiveLayout.get` 可能短暂返回 `null`，`addText` 里已做轮询等待。
+- 三卡片用 `cardRow()` 的 `<table>` 方案，桌面 332px×3 等宽，手机自动纵向压缩。
+

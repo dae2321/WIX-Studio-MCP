@@ -11,6 +11,10 @@ for (const m of server.matchAll(/^server\.tool\(\s*\n?\s*"(wix_[a-z0-9_]+)"/gm))
 for (const m of server.matchAll(/^server\.tool\("(wix_[a-z0-9_]+)"/gm)) real.add(m[1]);
 for (const m of official.matchAll(/"(wix_(?:auth|official)[a-z0-9_]*)"/g)) real.add(m[1]);
 
+for (const file of ['studio','cms','library']) {
+  const src=fs.readFileSync(path.join(ROOT,'mcp/lib/'+file+'.mjs'),'utf8');
+  for(const m of src.matchAll(/\btool\(['"](wix_[a-z0-9_]+)['"]/g))real.add(m[1]);
+}
 const docs = [];
 const walk = (d) => {
   for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -27,7 +31,7 @@ for (const doc of docs) {
   const text = fs.readFileSync(doc, "utf8");
   const mentioned = new Set();
   for (const m of text.matchAll(/\b(wix_[a-z0-9_]+)\b/g)) mentioned.add(m[1]);
-  const missing = [...mentioned].filter((x) => !real.has(x));
+  const missing = [...mentioned].filter((x) => !real.has(x) && !x.endsWith("_") && x!=="wix_studio");
   if (missing.length) {
     problems += missing.length;
     console.log("\n" + path.relative(ROOT, doc));
@@ -35,8 +39,7 @@ for (const doc of docs) {
   }
 }
 
-console.log("\n实际工具数: " + real.size + " (编辑器 " +
-  [...real].filter((x) => !/^wix_(auth|official)/.test(x)).length + " + 官方 5)");
+console.log("源码工具数:",real.size);
 console.log("文档问题数: " + problems);
 console.log("已扫描文档: " + docs.length);
 process.exit(problems ? 1 : 0);

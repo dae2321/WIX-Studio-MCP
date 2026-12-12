@@ -1,13 +1,14 @@
+import { fileURLToPath } from "node:url";
 // 独立实例自测：验证日志落盘、工具埋点、重试、进程容错
 // 通过 stdio 起一个真实 MCP 子进程，走 MCP 协议调用，再看 .state/logs。
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-const HERE = "d:/User/Desktop/工作/261201红下ZS&ANGEL GUARDIAN官网wix+0/tools/wix-studio-mcp";
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LOG_DIR = path.join(HERE, ".state", "logs");
 
-const child = spawn("node", [path.join(HERE, "server.js")], {
+const child = spawn(process.execPath, [path.join(HERE, "server.js")], {
   cwd: HERE,
   env: { ...process.env, WIX_LOG_LEVEL: "debug" },
   stdio: ["pipe", "pipe", "pipe"]

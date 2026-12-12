@@ -1,24 +1,24 @@
 ---
 name: wix-studio-editor
-description: Inspect and edit a Wix Studio site through the connected Edge browser and the wix-studio MCP — pages, sections, components, responsive layout, custom CSS (global.css), Velo/IDE code, screenshots, and publish. Use for layout fixes, style changes, section add/reorder/visibility, and typography work. 适用于查看与编辑 Wix Studio 编辑器、修布局、调样式、读写 global.css、发布上线。
+description: Inspect and edit a Wix Studio site through the connected Edge browser and the wix-studio MCP — pages, sections, components, responsive layout, custom CSS (global.css), Velo/IDE code, screenshots, and publish. Use for layout fixes, style changes, section add/reorder/visibility, and typography work. 适用于查看与编辑 Wix Studio 编辑器、修布局、调样式、读写 global.css、从零搭整站骨架、发布上线。
 ---
 
 # Wix Studio 编辑器 / Wix IDE 操作（查看 + 编辑）
 
-目标站点固定为 **<your-site>**：`siteId=<siteId>`，`editorType=STUDIO`（Studio 1），线上域名 `https://<your-site>.wixstudio.com`。
+按用户指定的编辑器完整 URL 与 metaSiteId 定位目标。没有指定且存在多个标签时先消除歧义。
 
 ## 硬性约束（先读）
 
-- 编辑能力来自 `tools/wix-studio-mcp`（已注册为 Trae MCP `wix-studio`），它通过 CDP 调用编辑器内部的 `documentServices`。本目录的 `scripts/wixctl.mjs` 只做截图/读 DOM/读代码这类轻量操作。
+- 编辑能力来自本项目的 `mcp/server.js`（标准 MCP Stdio），它通过 CDP 调用编辑器内部的 `documentServices`。本目录的 `scripts/wixctl.mjs` 只做截图/读 DOM/读代码这类轻量操作。
 - **默认按用户明确指令行事**：用户说「改」「调」「优化」即视为授权编辑；未点名的区块不要顺手改。
 - **发布必须单独确认**：`wix_publish` 需要 `confirm=true`，且在用户明确说「发布上线」之后才调用。
-- 改动顺序固定为：量测 → 改 → 截图/量测复核 → 报告 → 等确认 → `wix_save` → 需要时才 `wix_publish`。
+- 改动顺序：量测、修改、截图复核、保存草稿和重新打开验证。收到明确发布授权后才调用 `wix_publish`。
 - 不确定是用户自己改的还是异常时，先问，不要直接覆盖（例如区块被置 `hidden: true`）。
 - 遇到选择器不生效、区块重叠、高度对不上，先读 `references/compat-cheatsheet.md`，那里是实测结论，不要凭直觉重试。
 
-## MCP 工具矩阵（Trae MCP：`wix-studio`）
+## MCP 工具矩阵（MCP：`wix-studio`）
 
-先 `ToolSearch` 加载再 `DeferExecuteTool` 调用，工具名前缀 `mcp_wix-studio_`。
+先通过客户端列出实际工具。未注册时在 mcp 目录执行 npm run tools 或 node cli.mjs call wix_environment_probe。首次建站和排错先读 references/production.md。
 
 **体检与对账**
 
@@ -149,7 +149,7 @@ IDE 网页本身（Monaco 界面）不支持程序化驱动；`scripts/wixctl.mj
 
 1. 用户 Edge 已打开并登录 Wix，通常有三个标签页：Studio 编辑器（`editor.wix.com`）、Wix IDE（`ide.wix-code.com`）、线上站点。
 2. 运行 `node scripts/wixctl.mjs list`，确认浏览器与标签页。
-3. 若 `browsers_list` 为空或没有 Edge：停止操作，按 `references/safety.md` 的“连接故障”处理，不要换浏览器重登。
+3. CDP 拒绝连接时检查专用 Edge 和端口。CDP 超时先核实沙箱本机网络权限。
 
 所有命令在本技能目录执行；输出默认写到项目的 `.tmp/`。
 
@@ -188,7 +188,7 @@ node scripts/wixctl.mjs copyall ide .tmp/current-file.txt         # 读取当前
 
 ## 三、官方 Wix MCP（数据层，只读）
 
-先用 `ToolSearch` 加载，再用 `DeferExecuteTool` 调用：
+以下为历史名称。在当前客户端使用 wix_official_tools 枚举，再由 wix_official_call 调用相应方法。
 
 | 工具 | 只读用途 |
 |---|---|
@@ -206,13 +206,9 @@ node scripts/wixctl.mjs copyall ide .tmp/current-file.txt         # 读取当前
 
 调用约束与只读配方见 `references/official-mcp.md`。
 
-## 四、制作模式（默认关闭）
+## 四、制作和保存
 
-只有用户明确要求时才进入，并逐次确认：
-
-1. **新建代码文件**：IDE 资源管理器 `New File...` → 输入 `src/public/xxx.js` → 输入内容 → 停在未保存状态 → 截图汇报。保存需用户再次确认。
-2. **新建页面**：Studio 底部页面栏 `+` → 输入名称 → 截图汇报。不套用模板、不发布。
-3. 任何 `保存`、`Sync site`、`发布` 都是独立的高风险动作，必须单独征求同意；用户没说的，一律不做。
+按用户授权范围创建、编辑并验证草稿。站点发布需要明确授权，独立于保存。测试脚本不得在客户站点试写。优先使用 MCP 原生工具，缺少能力时才使用同一个 CDP 会话的界面操作。
 
 ## 五、布局诊断与修复（通过 wix-studio MCP）
 
@@ -326,7 +322,7 @@ wix_layout_restore({ backup: "<文件名>", componentId: "comp-x" }) // 只还�
 
 | 命令 | 作用 |
 |---|---|
-| `npm test` | 全量 88 工具自测 |
+| `npm test` | 离线回归、文档和工具注册自检，旧版联机测试改为 npm run test:live |
 | `npm run test:eng` | 独立实例验日志/埋点/工具数 |
 | `npm run test:log` | 只验埋点与落盘 |
 | `npm run test:retry` | 用坏端点验重试与退避 |
@@ -342,3 +338,116 @@ wix_layout_restore({ backup: "<文件名>", componentId: "comp-x" }) // 只还�
 - `references/dashboard-capabilities.md`：**后台 73 个入口哪些能管、哪些只能人工**（实测清单）
 - `references/layout-and-style.md`：响应式布局模型、重叠诊断与样式写入
 - `references/safety.md`：权限分级、红线动作、连接与故障处理
+
+
+## 手机端布局回归检查
+
+- 先确认 CDP 指定端口可访问，使用已登录的 Edge 专用配置打开目标站点，再调用 `wix_set_breakpoint` 与 `wix_set_canvas`。连接拒绝时先运行包内的 `mcp/start-edge.ps1`。
+- 从 `wix_get_breakpoint_layout` 确认页面断点 ID。只修手机端时把该 ID 显式传给 `wix_update_breakpoint_layout`，避免同时更改平板。
+- 用 `rowMinPx` 更新个别过高的网格行。数组长度必须与现有行数一致，`null` 保留该行。用 `rowsAuto` 时仍保留原行数。
+- 检查 `results[].applied` 和画布实测高度。保存后重新打开编辑器复核断点与区块高度，公开页面另行验证。
+
+### 批量调整按钮宽度
+
+先用 `wix_set_canvas` 切到目标尺寸并确认 `converged`，再调用：
+
+```json
+{"breakpoint":"mobile","buttons":[{"componentId":"<button-id>","widthPx":176}],"saveDraft":false}
+```
+
+`wix_resize_buttons` 先备份并检查当前断点和所有目标，随后回读每个按钮的实际宽度、文字留白和链接。若 `verified=false`，检查各项结果，必要时依据 `backupFile` 恢复。需要保存时设置 `saveDraft:true`，仅在整批验证通过后请求保存。`saveRequested` 表示请求已执行，保存持久性仍需重开编辑器核验。
+
+同时打开多个站点时先用 `wix_sites` 查看标签，再用 `wix_open_editor` 指定目标站点，或在 MCP 配置中设置 `WIX_EDITOR_URL`。站点选择按编辑器主机与 metaSiteId 匹配。
+
+
+## 首页布局验收与常用配方（v1.4.0）
+
+在 `mcp` 目录执行命令，配置文件应含目标站点的完整 `editorUrl`（含 `metaSiteId`）、`pageId`、本次修改的 `sectionIds`。默认检查 390、750、768、1440 px，可通过 `widths` 覆盖。若仅量测，可设置 `screenshots: false`。
+
+```sh
+npm run audit -- capture audit.json
+npm run audit -- compare audit.json "/path/to/baseline.json"
+npm run audit -- save-verify audit.json
+npm run audit -- verify-reload audit.json
+```
+
+- `capture` 记录实际画布宽度、区块高度、主标题位置和对齐、背景取景参数、可见文字交叠，以及按钮宽度、留白和链接。每个指定区块有独立截图。
+- `compare` 要求站点、页面、区块和宽度与基线完全一致，输出每个区块的前后数据、差异字段和截图路径。
+- `save-verify` 会保存当前草稿并实际重新加载编辑器。它比较区块断点布局、CSS 内容指纹和画布测量；失败时保留前后报告。已手动保存时可用 `verify-reload`，它跳过保存调用直接重开。截图供人工检查裁图等视觉细节，差异报告不做像素判定。
+- 每次报告保存在 `mcp/.state/audits/`，截图保存在 `mcp/.state/shots/`。涉及发布时另外等待用户明确授权。
+
+在手机画布调用 `wix_mobile_section_recipe`。先用 `dryRun: true` 查看命中区块、CSS 和留白计划，再按用户授权应用。配方作用域是指定区块的手机断点。
+
+| 需求 | 参数示例 |
+|---|---|
+| 标题、说明和按钮居中 | `{"sectionId":"comp-example","recipe":"center","dryRun":true}` |
+| 增加区块留白 | `{"sectionId":"comp-example","recipe":"spacing","paddingTop":36,"paddingBottom":44,"dryRun":true}` |
+| 上图下文并裁剪图片 | `{"sectionId":"comp-example","contentId":"comp-copy","recipe":"image-above","zoomPercent":138,"focusPercent":76,"dryRun":true}`。需要单行区块、原生 Wix 背景图和带手机布局的文字容器。 |
+| 增加按钮文字两侧空间 | 使用 `wix_resize_buttons`，指定断点和各按钮宽度。 |
+
+应用后查看完整区块截图，重点检查照片主体、文字下方按钮、卡片内对齐，再用 `compare` 或 `save-verify` 确认。
+
+`audit.json` 示例：
+
+```json
+{
+  "editorUrl": "https://example.editor.wix.com/studio/EDITOR_PAGE_ID?metaSiteId=SITE_ID",
+  "pageId": "c1dmp",
+  "sectionIds": ["comp-example"],
+  "widths": [390, 750, 768, 1440],
+  "screenshots": true
+}
+```
+
+## 多断点网格、CMS 与媒体验收
+
+- 读取页面直接子项及各断点的 gridArea。页面的公共页眉和页脚引用也占行。若手机端区块重叠，先用 wix_order_grid_rows({pageId,ids,dryRun:true}) 检查。ids 按展示顺序给出全部单列单行网格项，含公共区块引用，跳过无网格的浮层。确认后 dryRun:false，检查 verified 和 backupId。1.5 版本返回 backupId，使用 wix_restore_patch 恢复。旧版文件仅手工比对。多列、跨行页面请单独配置。
+- Wix 官方 CMS 返回 WDE0110 时先检查编辑器的 content-manager 面板。用户已要求 CMS 时可按页面提示开通免费 CMS。通过官方接口查询集合及记录，先比对已有 ID，再仅新增缺项。编辑器页面生成后仍需验证 CMS 在预览中的实际读取。
+- wix_official_call 调用 CallWixSiteAPI 时，解析成功的 JSON 在 data 中，文本预览用 text，truncated 标识预览超过 12000 字符。超过 512000 字符请分页。WIX_OFFICIAL_TIMEOUT_MS 控制内部单次请求，默认 45 秒，外部调用超时需留出连接、重试时间。写操作超时先按 ID 查询，禁止直接重放。
+- 富文本内链使用独立 linkList、PageLink 和对应 dataquery。验证链接目标和预览点击。Wix 会移除部分内联布局样式，例如 grid-template-columns、gap、justify-content。多栏卡片优先使用原生网格及独立子组件，手机端单独设置 gridArea 和 px 留白，复核实际宽度和页面底部。
+CMS 已有内容的修改优先走 wix_cms_patch_items 的预检、条件写入与回读。回退使用 wix_cms_restore_patch。内容完整性用 wix_cms_binding_audit。参数和范围见 references/production.md。
+
+## 1.5.2 官方通道
+
+调用 wix_auth_status({probe:true}) 强制联网，不以缓存充当实时结果。WIX_GATEWAY_BUDGET_MS 默认 150000，覆盖同一工具的全部官方网络步骤。客户端时限应留出排队时间。详见 references/production.md。
+## 1.6.0 内容生产
+使用 wix_extract_html、wix_native_insert、wix_native_template、wix_detail_template、wix_binding_apply、wix_seo_patch、wix_media_batch 前阅读 references/production.md 的 1.6.0 节。区分生成方案、编辑器回读、保存和预览。
+
+## 1.6.1 从零搭整站骨架
+
+**`ds.components.add()` 不落盘，只能用 `duplicate`。** 这是搭站的前提，细节见
+`references/compat-cheatsheet.md` 第 11 节。
+
+现成脚本（`skill/scripts/`，均已实测）：
+
+```bash
+# 1) 摸现状
+node skill/scripts/wixcdp.mjs status --site=<metaSiteId>
+node skill/scripts/wixbuild.mjs sections --site=<metaSiteId>
+
+# 2) 改内容：只改 site-content.mjs（配色/字号/卡片/占位块都在里面）
+# 3) 生成首页
+node skill/scripts/wixsite.mjs build Home --site=<metaSiteId>
+
+# 4) 复制出其余页面并改名
+node skill/scripts/wixsite.mjs pages --site=<metaSiteId>
+
+# 5) 生成文章页
+node skill/scripts/wixarticles.mjs run Feature <pageId> --site=<metaSiteId>
+
+# 6) 移动端断点（必须每页单独取断点）
+# 7) 保存与截图
+node skill/scripts/wixsite.mjs save --site=<metaSiteId>
+node skill/scripts/wixcdp.mjs shot <file> --site=<metaSiteId>
+```
+
+三条必须记住的结论：
+
+1. **背景色要写两处**：`components.style` 的 `bg`/`alpha-bg` + `components.design.background.color`，
+   漏掉后者永远是白底（`getComputedStyle` 却显示已生效，容易误判）。
+2. **富文本会剥离 `gap`/`justify-content`/`flex-wrap`/`grid-template-columns`**，
+   多列布局用原生容器网格，或 `<table>`（table 不被清洗，窄屏自然压缩）。
+3. **移动端断点**用 `ds.breakpoints.get(页面ref)` → `ds.variants.getPointerWithVariants`
+   → `ds.responsiveLayout.unpin(ptr)` → `ds.responsiveLayout.update(ptr, data)`；
+   变体 ID 每页一套，批量处理时不能复用首页的。
+
