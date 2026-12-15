@@ -56,7 +56,7 @@ export function workflow({state,activeSite,execute,navigate,save}){
    signal?.throwIfAborted();
    const {pageId,changes=[],copies=[],orders=[]}=a;
    await open(siteId,pageId);
-   const {grid,overflow,collisions,missingImages,overlaps}=await execute('inspect',{pageId});
+   const {grid,overflow,collisions,missingImages,pendingImages,overlaps}=await execute('inspect',{pageId});
    const warnings=changes.flatMap(c=>validateRichText(c.text||'').map(issue=>({id:c.id,issue})));
    if(warnings.some(w=>w.issue.startsWith('活动')))throw Error('富文本含活动内容');
    const patch=gridPlan(grid,orders);
@@ -69,7 +69,7 @@ export function workflow({state,activeSite,execute,navigate,save}){
     for(let i=0;i<(c.count??1);i++)prepared.push({sourceId:c.sourceId,parentId:c.parentId,type,existing});
    }
    if(prepared.length>50)throw Error('单页最多复制 50 项');
-   const inspection={overflow,collisions,missingImages,overlaps,grid:grid.map(g=>({id:g.id,levels:g.levels.map(l=>[l.variant,l.area?.rowStart??null])}))};
+   const inspection={overflow,collisions,missingImages,pendingImages,overlaps,grid:grid.map(g=>({id:g.id,levels:g.levels.map(l=>[l.variant,l.area?.rowStart??null])}))};
    j.pages.push({pageId,inspection,warnings,patch:remaining,copies:prepared,created:[],status:remaining.length||prepared.length?'planned':'verified'});
   }
   j.token=digest([j.id,siteId,j.pages.map(p=>[p.pageId,p.patch,p.copies])]);

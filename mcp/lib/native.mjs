@@ -14,6 +14,21 @@ export async function native(ds,a){
  return i?ds.variants.getPointerWithVariants(r,bp[i]):r;
  };
  const data=r=>ds.components.data.get(r);
+ if(a.op==='checkpoint'){
+  const values=a.ids.map(id=>{
+   const r=ref(id);
+   let d;
+   try{d=data(r)}catch(e){throw Error('组件读取失败 '+id)}
+   return {id,text:d?.text??null,image:d?.image??null,links:d?.linkList??null,children:children(r).map(x=>x.id),
+     layouts:bp.map(v=>{const l=ds.responsiveLayout.get(ptr(r,v.id));return [v.id,l?.itemLayout,l?.containerLayout,l?.componentLayout]})};
+  });
+  return {documentAt:performance.timeOrigin,values};
+ }
+ if(a.op==='layoutInfo'){
+ const direct=children(start);
+ if(a.ids.some(id=>!direct.some(r=>r.id===id)))throw Error('对齐仅限直接子组件');
+ return [start,...a.ids.map(ref)].map(r=>({id:r.id,layouts:bp.map(v=>({variant:v.id,value:ds.responsiveLayout.get(ptr(r,v.id))||null}))}));
+ }
  const nodes=[];
  function collect(r,key){
  let d={};try{d=data(r)||{}}catch{}

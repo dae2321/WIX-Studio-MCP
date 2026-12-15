@@ -6,10 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {editor} from './editor-ops.mjs';
-import {validateRichText} from './guard.mjs';
+import {identity,validateRichText} from './guard.mjs';
 import {registerCMS} from './cms.mjs';
 
-export function registerStudio({server,z,ok,fail,official,state,site,dsEval,uiPage,ensureFrame,FS_HELPERS,activeSite}){
+export function registerStudio({server,z,ok,fail,official,state,site,dsEval,uiPage,ensureFrame,FS_HELPERS,connect,setSession,activeSite}){
   const tool=(name,description,schema,fn)=>server.tool(name,description,schema,async (a,extra)=>{
     try{return ok(await (name.startsWith('wix_workflow_')?fn(a,extra?.signal):fn(a)))}catch(e){return fail(e)}
   });
@@ -41,6 +41,13 @@ export function registerStudio({server,z,ok,fail,official,state,site,dsEval,uiPa
       return {...await execute('apply',{pageId:a.pageId,plan}),backupId};
     }catch(e){throw Error(e.message+'；备份 '+backupId)}
   }
+  tool('wix_bootstrap','检查并连接指定 Studio，startEdge:true 时允许启动已有本机专用 Edge。',{editorUrl:z.string().url().optional(),startEdge:z.boolean().default(false),siteId:z.string().uuid()},async a=>{
+    if(a.editorUrl){if(identity(a.editorUrl)?.siteId!==a.siteId)throw Error('目标地址与站点不符');setSession(a.editorUrl)}
+    if(site()!==a.siteId)throw Error('请先配置对应编辑器地址');
+    await connect(a.startEdge);
+    if(await activeSite()!==a.siteId)throw Error('编辑器目标错误');
+    return {siteId:a.siteId,...await dsEval('return {pageId:ds.pages.getCurrentPageId(),ready:!!ds.components,code:!!ds.wixCode?.fileSystem}')};
+  });
   tool('wix_environment_probe','检查当前站点、页面、代码和组件接口，不写入。',{},async()=>({
     siteId:await activeSite(),...await dsEval('return {pageId:ds.pages.getCurrentPageId(),code:ds.wixCode?.isProvisioned?.()??false,components:typeof ds.components?.duplicate==="function",layout:typeof ds.responsiveLayout?.update==="function",breakpoints:typeof ds.breakpoints?.get==="function",canvas:innerWidth}')
   }));

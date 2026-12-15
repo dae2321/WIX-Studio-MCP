@@ -62,3 +62,10 @@ wix_workflow_run 传 siteId 和 jobId 默认只查本地状态。按授权核对
 5. wix_repeater_create 按 sourceId、parentId 复制已有完整重复器并校验子树。wix_dataset_connect 需先打开目标组件的连接面板，传 panelHook、identityHook、componentLabel、datasetHook、dataset 和 fields（control、value）。只支持已有 Dataset 和标准 option。回读只验证面板，需另验内容联动。失败后先检查现场。
 6. wix_visual_compare 传 file、shots（actual 本地预览截图路径、route、可选 offset），render:true 限可信站点文件。参照截图尺寸离线渲染。检查差异图，外部资源未加载、滚动和字体差异均影响数值。跨站模板仅复用结构映射，不复制源站资源。
 已有项目传 inventories（wix_component_map 输出数组 JSON 路径）和 snapshot（CMS 快照路径）。existing 仅供候选复核，有命中时排除该组的自动复制及新增批次。未命中仍须核对，尤其是短标签。
+## 2.0.0 会话、素材和区块
+
+先用 wix_bootstrap 传 editorUrl 和 siteId 绑定本次进程。地址必须匹配。专用 Edge 未启动时可传 startEdge:true，仅本机 9222 拒绝连接时才启动已有独立配置。也可按需启用 WIX_AUTO_EDGE=1。切换进程后重新指定站点，禁止根据旧配置猜测客户目标。
+布局任务优先用 wix_section_configure 传 siteId、pageId、rootId，读取 stateBefore。layouts 每项含 variant 和可选 margin、padding、columns、columnGap、rowGap。四边支持 px 数值或 {type:"spx",value:90}。align 项为 id、variant、value。回传 token 和 dryRun:false 写入，按 backupId 使用 wix_native_restore。只改显式布局。保留客户正式图片、视频、联系方式、CMS 绑定；参考截图中的示例素材不能替换正式素材，除非用户明确要求。复杂富文本图片另行处理。
+页面代码路径统一为 public/pages/{pageId}.js，先备份再核对原始值并回读。写入状态不明先检查，禁止直接重放。node cli.mjs batch jobs.json 使用单一连接按顺序执行 [{name,args}]，任一失败停止，不提供跨步骤事务。仅使用审核过的任务文件。
+保存前用 wix_draft_check 传 siteId、pageId、ids 记录指纹，重开编辑器后用 checkpointId 复查。sameDocument 为 true 仅表示当前文档检查；matched 为 false 须先核实差异。WIX_REQUIRE_TARGET=1 启动时忽略旧站点配置，先用 wix_bootstrap 指定目标。
+2.0.1 用 wix_save_verify 传 siteId、pageId、checkpointId。默认 status 只读，saveReload 保存后重载，reloadOnly 仅重载，两者需 confirm:true。核实无其他未保存操作，连续四次确认安静后才允许重载。只对指定组件负责，未包含的公共页脚和代码另验。

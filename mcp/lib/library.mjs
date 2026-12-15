@@ -88,7 +88,7 @@ export function registerLibrary({tool,z,state,official,site,activeSite,execute,u
  detail:z.object({kind:z.enum(['news','product','case']),collectionId:selector,datasetId:selector,locales:z.array(locale).min(1).max(20),defaultLocale:locale}).optional()
  },async a=>{
  if(!!a.binding===!!a.detail||await activeSite()!==a.siteId)throw Error('需指定本站一个绑定方案');
- const file='pages/'+a.pageId+'.js';
+ const file='public/pages/'+a.pageId+'.js';
  const code=a.binding?bindings(a.binding).code:detail(a.detail).code;
  const key=a.binding?'repeater-'+a.binding.repeaterId:'detail';
  const prefix=FS_HELPERS+'\nconst file='+JSON.stringify(file)+';const current=()=>{if(ds.pages.getCurrentPageId()!=='+JSON.stringify(a.pageId)+')throw Error("页面已改变")};current();const d=await __resolve(file);const text=String(await __fs.readFile(d));';
@@ -99,7 +99,7 @@ export function registerLibrary({tool,z,state,official,site,activeSite,execute,u
  if(a.token!==token||await activeSite()!==a.siteId)throw Error('代码预检已失效');
  const backupId=save(a.siteId,a.pageId,'binding',{path:file,content:before});
  try{
- const verified=await dsEval(prefix+'if(text!=='+JSON.stringify(before)+')throw Error("代码已变更");current();const next='+JSON.stringify(after)+';await __fs.writeFile(__fs.getVirtualDescriptor(file),next);await __fs.flush();current();return String(await __fs.readFile(await __resolve(file)))===next;');
+ const verified=await dsEval(prefix+'if(text!=='+JSON.stringify(before)+')throw Error("代码已变更");current();const next='+JSON.stringify(after)+';await __writeChecked(__fs,__resolve,file,text,next);current();return String(await __fs.readFile(await __resolve(file)))===next;');
  return {file,verified,backupId,previewRequired:true};
  }catch(e){throw Error(e.message+' backupId '+backupId)}
  });

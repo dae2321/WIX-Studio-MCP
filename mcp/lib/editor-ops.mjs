@@ -27,14 +27,14 @@ export async function editor(ds,args){
   if(op==='inspect'){
     const parent=document.getElementById('PAGE_SECTIONS'+pageId)||document.getElementById(pageId);
     if(!parent)throw Error('页面尚未渲染');
-    const boxes=[],overflow=[],links=[],overlaps=[],missingImages=[];
+    const boxes=[],overflow=[],links=[],overlaps=[],pendingImages=[],missingImages=[];
     const width=document.documentElement.clientWidth;
     for(const x of document.querySelectorAll('header,footer,main [data-testid="richTextElement"],main img,main a')){
       const {left,right,top,bottom,height,width:w}=x.getBoundingClientRect();
       if(!w||!height)continue;
       const id=x.closest('[id^="comp-"]')?.id||x.tagName;
       if(left< -2||right>width+2||x.scrollWidth>x.clientWidth+2&&x.clientWidth>0)overflow.push(id);
-      if(x.matches('img')&&!x.naturalWidth)missingImages.push(id);
+      if(x.matches('img')){if(!x.complete||!(x.currentSrc||x.getAttribute('src')?.trim()))pendingImages.push(id);else if(!x.naturalWidth)missingImages.push(id)}
       if(x.matches('a'))continue;
       if(!x.matches('img')){
         for(const b of boxes)if(Math.min(right,b.right)-Math.max(left,b.left)>3&&Math.min(bottom,b.bottom)-Math.max(top,b.top)>3)overlaps.push([b.id,id]);
@@ -63,7 +63,7 @@ export async function editor(ds,args){
         if(seen.has(key))collisions.push([i,seen.get(key),g.id]);else seen.set(key,g.id);
       }
     }
-    return {pageId,canvas:innerWidth,width,scrollWidth:document.documentElement.scrollWidth,overflow:[...new Set(overflow)],overlaps,missingImages,links,grid,collisions,
+    return {pageId,canvas:innerWidth,width,scrollWidth:document.documentElement.scrollWidth,overflow:[...new Set(overflow)],overlaps,missingImages,pendingImages,links,grid,collisions,
       missingText:(args.expected||[]).filter(t=>!document.body.innerText.replace(/\s+/g,' ').toLowerCase().includes(t.replace(/\s+/g,' ').toLowerCase()))};
   }
   if(op==='snapshot'){
@@ -80,6 +80,10 @@ export async function editor(ds,args){
       const d=ds.components.data.get(pick(id));
       if(d?.type!=='StyledText')throw Error('仅支持原生 StyledText '+id);
       let html=text??d.text,list=d.linkList||[];
+      if(text!==undefined){
+       const images=Array.from(d.text.matchAll(/<img\b[^>]*?\bsrc=["']([^"']+)["']/gi),m=>m[1]);
+       if(images.some(src=>!html.includes(src)))throw Error('已有图片受保护，请单独处理媒体 '+id);
+      }
       if(links){
         const pages=new Set(ds.pages.getPagesList().map(p=>p.id));
         let n=0;

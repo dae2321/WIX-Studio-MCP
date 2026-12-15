@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {breakpointEdit,mediaReady,renderedStyle} from "./lib/render-check.mjs";
 /**
  * wix-studio-mcp — 通过 CDP 驱动 Wix Studio 编辑器内部的 documentServices API。
  *
@@ -33,6 +34,7 @@
  *   4) ds.publish() 之后编辑器标签会被关闭，后续操作先调 wix_reopen_editor。
  */
 import { identity, choose, matches, waitForPage } from "./lib/guard.mjs";
+import {canonical,checkedWrite,attach} from './lib/session.mjs';
 import { registerStudio } from "./lib/studio.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -60,7 +62,7 @@ const CDP_URL = process.env.WIX_CDP_URL || cfg.cdpUrl || "http://127.0.0.1:9222"
 // 编辑器地址不写死在源码里：优先环境变量，其次 .state/config.json（用 wix_set_config 写入）。
 // 两者都没有时不阻塞启动（可先用 wix_sites 发现已打开的编辑器标签），
 // 仅在没有现成标签页时才提示配置。
-let EDITOR_URL = process.env.WIX_EDITOR_URL || cfg.editorUrl || "";
+let EDITOR_URL = process.env.WIX_EDITOR_URL || (process.env.WIX_REQUIRE_TARGET==="1" ? "" : cfg.editorUrl) || "";
 
 const EDITOR_URL_HINT =
   "未配置编辑器地址。三种方式任选：\n" +
@@ -72,10 +74,11 @@ let browser = null;
 let editorPage = null;
 let editorFrame = null;
 
-async function connect() {
+async function connect(allow=process.env.WIX_AUTO_EDGE==="1") {
   if (browser && browser.isConnected()) return browser;
   try {
-    browser = await chromium.connectOverCDP(CDP_URL, { timeout: 15000 });
+    browser = await attach(CDP_URL,url=>chromium.connectOverCDP(url,{timeout:15000}),allow);
+    editorPage=null;editorFrame=null;
   } catch (error) {
     if (/ETIMEDOUT|Timeout/i.test(error?.message)) throw Error("CDP 连接超时，请检查专用 Edge 端口以及当前沙箱的本机网络权限");
     if (!String(error?.message).includes("ECONNREFUSED")) throw error;
@@ -90,6 +93,7 @@ async function findEditorPage(){
   return choose(browser.contexts().flatMap(ctx=>ctx.pages()),null,EDITOR_URL);
 }
 async function ensureFrame() {
+  if(process.env.WIX_REQUIRE_TARGET==="1"&&!identity(EDITOR_URL)?.siteId)throw Error("先通过 wix_bootstrap 绑定本次会话的站点");
   if(EDITOR_URL&&!identity(EDITOR_URL))throw Error('无效 Wix Studio 目标');
 
   // 快路径：缓存的帧还活着就直接用（绝大多数调用走这里，省掉一次跨进程探测）
@@ -886,7 +890,7 @@ async function applyStylePatch(componentId, patch) {
     style.style.properties = { ...(style.style.properties || {}), ...${JSON.stringify(patch)} };
     ds.components.style.update(ref, style);
     await ds.waitForChangesAppliedAsync();
-    return { id: ref.id, style: ds.components.style.get(ref) };`);
+    return { id: ref.id, style: ds.components.style.get(ref), effective:await (${renderedStyle.toString()})(ref.id,style.style.properties.bg) };`);
   return { ...res, backupFile };
 }
 
@@ -901,7 +905,7 @@ server.tool(
         const style = ds.components.style.get(ref);
         let design = null;
         try { design = ds.components.design.get(ref); } catch (e) { }
-        return { id: ref.id, type: ds.components.getType(ref), style, design };`);
+        return { id: ref.id, type: ds.components.getType(ref), style, design, effective:await (${renderedStyle.toString()})(ref.id,style?.style?.properties?.bg) };`);
       return ok(res);
     } catch (e) { return fail(e); }
   }
@@ -992,7 +996,10 @@ server.tool(
         const dp = ${JSON.stringify(designPatch)};
         let design = null;
         try { design = JSON.parse(JSON.stringify(ds.components.design.get(ref) || {})); } catch (e) { }
-        if (design && design.background && Object.keys(dp).length) {
+        if (design && design.background && (Object.keys(dp).length || Object.keys(stylePatch).length)) {
+          // Studio renders the color underlay from BackgroundMedia.
+          if (stylePatch.bg !== undefined) design.background.color = stylePatch.bg;
+          if (stylePatch["alpha-bg"] !== undefined) design.background.colorOpacity = Number(stylePatch["alpha-bg"]);
           if (dp.imageUri) {
             design.background.mediaRef = {
               ...(design.background.mediaRef || {}),
@@ -1010,6 +1017,7 @@ server.tool(
         await ds.waitForChangesAppliedAsync();
         return {
           id: ref.id,
+          effective:await (${renderedStyle.toString()})(ref.id,stylePatch.bg),
           style: ds.components.style.get(ref).style.properties,
           design: (() => { try { return ds.components.design.get(ref).background; } catch (e) { return null; } })()
         };`);
@@ -1116,7 +1124,7 @@ server.tool(
         style.style.properties['$st-css'] = css;
         ds.components.style.update(ref, style);
         await ds.waitForChangesAppliedAsync();
-        return { id: ref.id, css: ds.components.style.get(ref).style.properties['$st-css'] };`);
+        return { id: ref.id, effective:await (${renderedStyle.toString()})(ref.id,${JSON.stringify(backgroundColor??null)}), css: ds.components.style.get(ref).style.properties['$st-css'] };`);
       return ok({ ...res, backupFile });
     } catch (e) { return fail(e); }
   }
@@ -1520,80 +1528,53 @@ server.tool(
 
 server.tool(
   "wix_update_breakpoint_layout",
-  "按断点写布局（修复手机端固定行高/多余空白的唯一可行路径）。\nrowsAuto=true 保留行数并恢复内容自适应；rowMinPx 按原行顺序更新最小高度，null 保留该行；minHeightPx=0 清掉固定最小高。\n不传 variantId 则同时写入该组件所有非桌面断点。写入前自动快照。",
+  "dryRun 预检继承来源，createMissing 配合 variantId 创建独立布局。默认跳过继承项。按断点写布局（修复手机端固定行高/多余空白的唯一可行路径）。\nrowsAuto=true 保留行数并恢复内容自适应；rowMinPx 按原行顺序更新最小高度，null 保留该行；minHeightPx=0 清掉固定最小高。\n不传 variantId 则同时写入该组件所有非桌面断点。写入前自动快照。",
   {
     componentId: z.string(),
     variantId: z.string().optional(),
+    dryRun: z.boolean().optional(), createMissing: z.boolean().optional(),
     rowsAuto: z.boolean().optional(),
     rowMinPx: z.array(z.number().finite().nonnegative().nullable()).min(1).optional(),
     minHeightPx: z.number().optional(),
     heightAuto: z.boolean().optional(),
     alignSelf: z.enum(["start", "center", "end", "stretch"]).optional()
   },
-  async ({ componentId, variantId, rowsAuto, rowMinPx, minHeightPx, heightAuto, alignSelf }) => {
+  async (args) => {
+    let backupFile;
     try {
-      if (rowsAuto && rowMinPx) throw new Error("rowsAuto 与 rowMinPx 不能同时使用");
-      const backupFile = await snapshotState([componentId], "layout", "breakpoint");
-      const res = await dsEval(`
-        const ref = await __ref(${JSON.stringify(componentId)});
-        const pageId = ref.pageId || __curPage();
-        const wantVariant = ${JSON.stringify(variantId || "")};
-        const rowMinPx = ${JSON.stringify(rowMinPx ?? null)};
-        const rowsAuto = ${rowsAuto === true};
-        const minHeightPx = ${minHeightPx === undefined ? "null" : JSON.stringify(minHeightPx)};
-        const heightAuto = ${heightAuto === true};
-        const alignSelf = ${JSON.stringify(alignSelf || "")};
-
-        const ranges = ds.breakpoints.get(ds.pages.getReference(pageId));
-        const targets = (ranges?.pointers || []).filter((pointer, index) => {
-          const max = ranges.values[index]?.max;
-          return Number.isFinite(max) && max < 2147483647 && (!wantVariant || pointer.id === wantVariant);
-        });
-        if (!targets.length) throw new Error('没有匹配的页面自定义断点：' + wantVariant);
-
-        const results = [];
-        for (const variant of targets) {
-          const vid = variant.id;
-          const ptr = ds.variants.getPointerWithVariants(ref, variant);
-          const before = ds.responsiveLayout.get(ptr);
-          if (!before) { results.push({ variantId: vid, error: '读不到该断点布局（可能被 pin 住）' }); continue; }
-          const next = JSON.parse(JSON.stringify(before));
-          const rows = next.containerLayout?.rows;
-          if ((rowsAuto || rowMinPx) && (!rows?.length || (rowMinPx && rowMinPx.length !== rows.length))) {
-            results.push({ variantId: vid, applied: false, error: '行数与容器当前网格不符' });
-            continue;
-          }
-          if (rowsAuto) next.containerLayout.rows = rows.map(() => ({ type: 'MinMaxSize', min: { type: 'maxContent' }, max: { type: 'auto' } }));
-          if (rowMinPx) next.containerLayout.rows = rows.map((row, index) => rowMinPx[index] === null ? row : ({
-            type: 'MinMaxSize', min: { type: 'px', value: rowMinPx[index] }, max: { type: 'auto' }
-          }));
-          next.componentLayout ||= {};
-          if (minHeightPx !== null) next.componentLayout.minHeight = { type: 'px', value: minHeightPx };
-          if (heightAuto) next.componentLayout.height = { type: 'auto' };
-          if (alignSelf) { next.itemLayout ||= {}; next.itemLayout.alignSelf = alignSelf; }
-
-          await ds.responsiveLayout.update(ptr, next);
-          await ds.waitForChangesAppliedAsync();
-          const after = ds.responsiveLayout.get(ptr);
-          const checks = [];
-          if (rowsAuto || rowMinPx) checks.push([after?.containerLayout?.rows, next.containerLayout.rows]);
-          if (minHeightPx !== null) checks.push([after?.componentLayout?.minHeight?.value, minHeightPx]);
-          if (heightAuto) checks.push([after?.componentLayout?.height?.type, 'auto']);
-          if (alignSelf) checks.push([after?.itemLayout?.alignSelf, alignSelf]);
-          const applied = !!after && checks.every(([actual, expected]) => JSON.stringify(actual) === JSON.stringify(expected));
-          results.push({ variantId: vid, applied, before, after });
-        }
-        try { await ds.waitForChangesAppliedAsync(); } catch (e) { }
-        await sleep(800);
-        const el = document.getElementById(ref.id);
-        const rect = el ? (() => { const b = el.getBoundingClientRect(); return { width: Math.round(b.width), height: Math.round(b.height) }; })() : null;
-        let stored = null;
-        try { const s2 = ds.components.serialize(ref); stored = s2 && s2.scopedLayouts ? s2.scopedLayouts : null; } catch (e) { }
-        return { id: ref.id, canvasWidth: window.innerWidth, results, rect, storedKeys: stored ? Object.keys(stored) : [] };`);
-      return ok({ ...res, backupFile });
-    } catch (e) { return fail(e); }
+      if(args.rowsAuto&&args.rowMinPx)throw Error("rowsAuto 与 rowMinPx 不能同时使用");
+      if(args.createMissing&&!args.variantId)throw Error("createMissing requires variantId");
+      if(!args.dryRun&&!args.rowsAuto&&!args.rowMinPx&&!args.heightAuto&&!args.alignSelf&&args.minHeightPx==null)throw Error("No layout changes requested");
+      const preview=await runBreakpoint(args);
+      const targets=preview.results.filter(x=>!x.error);
+      if(args.dryRun||!targets.length||preview.results.some(x=>x.error&&x.before)){
+        return ok({...preview,dryRun:!!args.dryRun,written:false});
+      }
+      ensureState();
+      const siteId=identity(editorPage.url())?.siteId;
+      if(!siteId)throw Error("Cannot identify site");
+      backupFile=path.join(LAYOUT_DIR,Date.now()+"-breakpoint.json");
+      const snap={kind:"breakpoint",siteId,savedAt:new Date().toISOString(),pageId:preview.pageId,canvasWidth:preview.canvasWidth,
+        items:{[args.componentId]:{found:true,targets}}};
+      fs.writeFileSync(backupFile,JSON.stringify(snap,null,2),{flag:"wx"});
+      const result=await runBreakpoint(args,snap);
+      result.results.push(...preview.results.filter(x=>x.error));
+      return ok({...result,backupFile});
+    } catch(e){return fail(backupFile?Error(e.message+" | backup: "+backupFile):e)}
   }
 );
+
+async function runBreakpoint(args,snap=null,restore=false){
+  await ensureFrame();
+  if(snap&&snap.siteId!==identity(editorPage.url())?.siteId)throw Error("Snapshot site mismatch");
+  const plan=snap?.items[args.componentId]?.targets;
+  if(snap&&!plan?.length)throw Error("Invalid breakpoint snapshot");
+  return dsEval(`
+    const found=await __findRef(${JSON.stringify(args.componentId)});
+    if(!found||found.pageId!==__curPage()||found.pageId!==(${JSON.stringify(snap?.pageId??null)}||found.pageId))throw Error("Open the target page first");
+    return await (${breakpointEdit.toString()})(ds,found.ref,found.pageId,${JSON.stringify(args)},${JSON.stringify(plan??null)},${restore});
+  `);
+}
 
 // ---- 断点级样式（手机/平板）-----------------------------------------------
 // 实测结论（2026-12-11，同一站点对照验证）：
@@ -1655,7 +1636,7 @@ server.tool(
             if (patch[key] !== '') next.style.properties[key] = patch[key];
           }
           try { ds.responsiveLayout.unpin(ptr); } catch (e) { }
-          try { ds.components.style.update(ptr, next); } catch (e) { }
+          try { await ds.components.style.update(ptr, next); } catch (e) { results.push({variantId:vid,error:String(e),applied:false}); continue; }
           const after = ds.components.style.get(ptr);
           results.push({
             variantId: vid,
@@ -1668,12 +1649,12 @@ server.tool(
         const el = document.getElementById(ref.id);
         let dom = null;
         if (el) {
-          const target = el.querySelector('.wixui-rich-text__text') || el;
+          const target = el.querySelector('.wixui-button__label,.wixui-rich-text__text') || el;
           const cs = getComputedStyle(target);
           const b = el.getBoundingClientRect();
           dom = { fontSize: cs.fontSize, textAlign: cs.textAlign, width: Math.round(b.width), height: Math.round(b.height) };
         }
-        return { id: ref.id, canvasWidth: window.innerWidth, results, dom };`);
+        return { id: ref.id, canvasWidth: window.innerWidth, results, dom, effective:await (${renderedStyle.toString()})(ref.id) };`);
       return ok({ ...res, backupFile });
     } catch (e) { return fail(e); }
   }
@@ -1794,8 +1775,8 @@ server.tool("wix_get_menu", "读取主导航菜单项。", {}, async () => {
     const res = await dsEval(`
       const all = ds.menu.getAll();
       return (Array.isArray(all) ? all : Object.values(all || {})).map(m => ({
-        id: m.id, name: m.name,
-        items: (m.items || []).map(i => ({ id: i.id, label: i.label, visible: i.isVisible, link: i.link }))
+        id: m.id, name: m.name, connected: (()=>{try{return ds.menu.getConnectedComps(m.id).map(c=>c.pointer.id)}catch{return null}})(),
+        items: (m.items || []).map(i => ({ id: i.id, label: i.label, visible: i.isVisible, visibleMobile: i.isVisibleMobile, link: i.link }))
       }));`);
     return ok(res);
   } catch (e) { return fail(e); }
@@ -1805,14 +1786,14 @@ server.tool(
   "wix_add_menu_item",
   "向主导航添加菜单项（页面链接）。",
   {
-    label: z.string(),
+    menuId: z.string().min(1).optional().describe("Use wix_get_menu connected component IDs to select the rendered menu"), label: z.string(),
     pageId: z.string().describe("目标页面 id"),
     visible: z.boolean().optional()
   },
-  async ({ label, pageId, visible }) => {
+  async ({ menuId, label, pageId, visible }) => {
     try {
       const res = await dsEval(`
-        const menuId = 'CUSTOM_MAIN_MENU';
+        const menuId = ${JSON.stringify(menuId || "CUSTOM_MAIN_MENU")};
         const item = {
           type: 'BasicMenuItem',
           label: ${JSON.stringify(label)},
@@ -1849,7 +1830,8 @@ server.tool(
 const FS_HELPERS = `
   const __fs = ds.wixCode.fileSystem;
   const __roots = __fs.getRoots();
-  const __clean = (p) => String(p || '').replace(/\\\\/g, '/').replace(/^\\.?\\//, '').replace(/^src\\//, '');
+  const __clean = ${canonical.toString()};
+  const __writeChecked = ${checkedWrite.toString()};
   async function __resolve(p) {
     const clean = __clean(p);
     const parts = clean.split('/').filter(Boolean);
@@ -1917,25 +1899,18 @@ server.tool(
   },
   async ({ path: filePath, content, force }) => {
     try {
-      // 先读旧内容：用于备份 + 体积比对（文件不存在时为 null）
-      let before = null;
-      try {
-        const r = await dsEval(`
-          ${FS_HELPERS}
-          const clean = __clean(${JSON.stringify(filePath)});
-          try {
-            const d = await __resolve(clean);
-            if (d.directory) return { exists: true, isDir: true };
-            const c = await __fs.readFile(d);
-            return { exists: true, content: String(c) };
-          } catch (e) { return { exists: false }; }
-        `);
-        if (r && r.isDir) throw new Error("目标是目录，不能当文件写：" + filePath);
-        if (r && r.exists) before = r.content;
-      } catch (e) {
-        if (/目录/.test(String(e.message))) throw e;
-      }
-
+      filePath=canonical(filePath);
+      const before=await dsEval(`
+        ${FS_HELPERS}
+        let d;
+        try{d=await __resolve(${JSON.stringify(filePath)})}catch(e){
+          if(String(e.message).startsWith('路径不存在:'))return null;
+          throw e;
+        }
+        if(d.directory)throw Error('目标是目录');
+        return String(await __fs.readFile(d));
+      `);
+      if(before===content)return ok({path:filePath,created:false,unchanged:true,verified:true,written:0});
       const beforeLen = before === null ? 0 : before.length;
       const afterLen = content.length;
 
@@ -1963,24 +1938,14 @@ server.tool(
           }, null, 2), "utf8");
           log.info("code.backup", { file: backupFile, length: beforeLen });
         } catch (e) {
-          log.warn("code.backupFailed", { err: String(e.message || e).slice(0, 120) });
+          throw Error('备份失败，未写入 '+e.message);
         }
       }
-
-      const res = await dsEval(`
+      const res=await dsEval(`
         ${FS_HELPERS}
-        const clean = __clean(${JSON.stringify(filePath)});
-        const desc = __fs.getVirtualDescriptor(clean);
-        await __fs.writeFile(desc, ${JSON.stringify(content)});
-        let readBack = null;
-        try {
-          const d = await __resolve(clean);
-          readBack = await __fs.readFile(d);
-        } catch (e) { }
-        try { __fs.flush(); } catch (e) { }
-        return { path: desc.location, written: ${JSON.stringify(content)}.length, readBack };
+        return await __writeChecked(__fs,__resolve,${JSON.stringify(filePath)},${JSON.stringify(before)},${JSON.stringify(content)});
       `);
-      return ok({ ...res, created: before === null, backupFile, forced: !!force });
+      return ok({...res,path:filePath,written:content.length,created:before===null,backupFile,forced:!!force});
     } catch (e) { return fail(e); }
   }
 );
@@ -2821,7 +2786,7 @@ server.tool(
       await page.keyboard.press("Escape").catch(() => {});
       await page.waitForTimeout(600);
       await page.keyboard.press("Escape").catch(() => {});
-      await page.waitForTimeout(900);
+      const readiness=await frame.evaluate(mediaReady,{componentId});
       const box = await frame.evaluate(`
         (() => {
           const el = document.getElementById(${JSON.stringify(componentId)});
@@ -2845,7 +2810,7 @@ server.tool(
       ensureState();
       const file = path.join(SHOT_DIR, Date.now() + "-" + componentId + ".png");
       fs.writeFileSync(file, Buffer.from(shot.data, "base64"));
-      return ok({ file, box, canvasWidth: await frame.evaluate("window.innerWidth") });
+      return ok({ file, box, readiness, canvasWidth: await frame.evaluate("window.innerWidth") });
     } catch (e) { return fail(e); }
   }
 );
@@ -3397,10 +3362,7 @@ server.tool(
       await dsEval(`
         ${FS_HELPERS}
         const d = await __resolve(${JSON.stringify(filePath)});
-        await __fs.writeFile(d, ${JSON.stringify(next)});
-        try { __fs.flush(); } catch (e) { }
-        await sleep(800);
-        return true;
+        return await __writeChecked(__fs,__resolve,__clean(${JSON.stringify(filePath)}),${JSON.stringify(before)},${JSON.stringify(next)});
       `);
       return ok({ path: filePath, replaced: count, beforeLength: before.length, afterLength: next.length, backupFile, diff: lineDiff(before, next) });
     } catch (e) { return fail(e); }
@@ -3505,7 +3467,7 @@ server.tool(
         for (const p of Object.keys(map)) {
           try {
             const d = await __resolve(p);
-            await __fs.writeFile(d, map[p]);
+            await __writeChecked(__fs,__resolve,__clean(p),String(await __fs.readFile(d)),map[p]);
             written.push(p);
           } catch (e) { failed.push(p + ': ' + String(e && e.message).slice(0, 80)); }
         }
@@ -3526,7 +3488,7 @@ server.tool(
 
 server.tool(
   "wix_layout_restore",
-  "从快照还原布局或样式。布局与样式写入都不进编辑器撤销历史（实测 canUndo 始终 false），改错只能靠这里回滚。\n支持 kind：layout（响应式布局）、style（组件样式）、design（背景）、theme（主题色）、pageBg（页面背景）。\n不传 backup 时列出全部快照；传 backup 还原该快照；再传 componentId 只还原其中一个。",
+  "从快照还原布局或样式。布局与样式写入都不进编辑器撤销历史（实测 canUndo 始终 false），改错只能靠这里回滚。\n支持 kind：breakpoint（断点布局，新增覆盖仅恢复原有效值）、layout（响应式布局）、style（组件样式）、design（背景）、theme（主题色）、pageBg（页面背景）。\n不传 backup 时列出全部快照；传 backup 还原该快照；再传 componentId 只还原其中一个。",
   {
     backup: z.string().optional().describe("快照文件名（.state/layout-backups 下）或绝对路径；省略则列出所有快照"),
     componentId: z.string().optional().describe("只还原这一个组件"),
@@ -3550,6 +3512,10 @@ server.tool(
       const full = path.isAbsolute(backup) ? backup : path.join(LAYOUT_DIR, backup);
       if (!fs.existsSync(full)) throw new Error("快照不存在: " + full);
       const snap = JSON.parse(fs.readFileSync(full, "utf8"));
+      if(snap.kind==="breakpoint"){
+        const id=componentId||Object.keys(snap.items)[0];
+        return ok({...await runBreakpoint({componentId:id,dryRun:!!dryRun},snap,true),dryRun:!!dryRun});
+      }
       const items = snap.items || {};
       let ids = Object.keys(items).filter((id) => items[id] && items[id].found);
       if (componentId) {
@@ -3947,7 +3913,7 @@ const official = registerOfficial(server, { z, ok, fail, cfg });
 // ---------------------------------------------------------------------------
 // 逃生舱
 // ---------------------------------------------------------------------------
-registerStudio({server,z,ok,fail,official,state:STATE_DIR,dsEval,uiPage,ensureFrame,FS_HELPERS,
+registerStudio({server,z,ok,fail,official,state:STATE_DIR,dsEval,uiPage,ensureFrame,FS_HELPERS,connect,setSession:url=>{EDITOR_URL=url;editorFrame=null;editorPage=null},
   site:()=>identity(EDITOR_URL)?.siteId,
   activeSite:async()=>{await ensureFrame();const id=identity(editorPage.url())?.siteId;
     if(!id)throw Error('请指定带 metaSiteId 的编辑器');return id}

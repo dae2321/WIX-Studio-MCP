@@ -39,10 +39,10 @@
 |---|---|---|---|
 | **页面列表 REST** | `GET /site-pages/v1/pages` → **404** | 页面列表不在公开 REST API | 用编辑器通道 `wix_list_pages`（字段更全） |
 | **站点信息 REST** | `GET /sites/v1/sites` → **404** | 老端点已废 | 用 `site-list/v2/sites/query` |
-| **商店商品**（`stores-reader/v1`） | → **401** | 站点**未安装 Wix Stores** | 装应用后可用；当前商品在 CMS `Products` 集合（0 条） |
+| **商店商品**（`stores-reader/v1`） | → **401** `TPA 1380b703-... is not installed` | 站点**未安装 Wix Stores** | 装应用后可用；当前商品数据在 CMS `Products` 集合（**4 条**，字段 `title`/`shortDescription`/`longDescription`/`image`/`imagesAltText`/`link-products-*`） |
 | **联系人**（`contacts/v4`） | → **fetch failed** | 该接口在官方网关侧不稳定 | 用后台 UI 或 `Members/*` CMS 集合 |
-| **表单提交**（`form-builder/v4`） | → **404** | 路径版本不对 | 表单数据在 CMS `WixForms/*` 集合，已验证存在 |
-| **已安装应用**（`apps/v1/instance`） | → **400** | 需额外参数 | 用 `GetSiteContext` 的 Apps 段 |
+| **表单提交**（`form-builder/v4`） | → **404** | 路径版本不对 | 表单数据在 CMS `WixForms/*` 集合，已验证存在（当前 2 个集合，均为 0 条） |
+| **已安装应用** | 错误端点会误导：`/apps/v1/instance`→400、`/apps/v1/instances`→404 | 正确端点是 `apps-installer-service/v1/app-instances` | 用它取 `appDefId` 列表；响应**无 appName**，需按 defId 比对 |
 | **广告投放**（Google/Facebook Ads） | 👤 | 第三方账户授权，无公开写 API | 后台手工 |
 | **分析报表**（流量/行为/实时/Session Recordings） | 👤 | Analytics 独立体系 | 后台看板 |
 | **薪资/工时卡/员工** | 👤 | Staff Hub 独立模块 | 后台手工 |

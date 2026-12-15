@@ -1,3 +1,5 @@
+import {registerPersistence} from './persistence.mjs';
+import {registerSection} from './section.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -146,5 +148,19 @@ export function registerProduction(deps){
  return {file:artifact('linked',{siteId:a.siteId,rows}),unresolved,processed:done.processed,cmsWritten:false};
  });
  tool('wix_visual_compare','按实际截图尺寸离线渲染 HTML，输出差异图和分带像素差。',{file:z.string(),render:z.boolean().default(false),channel,threshold:z.number().int().min(0).max(255).default(35),shots:z.array(z.object({actual:z.string(),route:z.string().max(100),offset:z.number().int().min(0).optional()})).min(1).max(30)},a=>visual(a,state));
+ const checkpoint=async a=>{
+  const prev=a.checkpointId?localJSON(path.resolve(state,'studio-backups',a.checkpointId+'.json')):null;
+  if(prev&&(prev.siteId!==a.siteId||prev.pageId!==a.pageId||prev.kind!=='checkpoint'))throw Error('检查点目标不符');
+  const ids=prev?.value.rows.map(r=>r.id)??a.ids;
+  if(!ids?.length||new Set(ids).size!==ids.length)throw Error('需要不重复的组件 ID');
+  const {values,documentAt}=await request(a,'checkpoint',{ids});
+  const rows=values.map(({id,layouts,...content})=>({id,layout:digest(layouts),content:digest(content)}));
+  if(!prev)return {checkpointId:save(a.siteId,a.pageId,'checkpoint',{rows,documentAt}),count:rows.length};
+  const changes=rows.flatMap((r,i)=>['layout','content'].filter(k=>r[k]!==prev.value.rows[i][k]).map(field=>({id:r.id,field})));
+  return {sameDocument:documentAt===prev.value.documentAt,matched:!changes.length,changes,count:rows.length};
+ };
+ tool('wix_draft_check','记录指定组件布局与内容指纹。重开后传 checkpointId 复核，区分同一文档与重新加载。',{...base,ids:z.array(id).min(1).max(200).optional(),checkpointId:z.string().uuid().optional()},checkpoint);
+ registerPersistence({...deps,checkpoint});
+ registerSection({tool,z,request,apply});
  registerConnect({...deps,request});
 }

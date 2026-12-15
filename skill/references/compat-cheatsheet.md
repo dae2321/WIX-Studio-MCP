@@ -343,6 +343,84 @@ ds.responsiveLayout.update(ref, cur);   // → style[data-comp-id] 立即变成 
 - 手机端按钮若两个并排，先量父容器宽度再统一：父容器 258px 放两个 142px 会溢出，
   这种成对按钮要一起按父容器宽度均分，不要强行拉成全局统一值。
 
+### 8.8 手机端「整体观感统一」的标准动作（2026-12-15 实战）
+
+用户说「手机端整体观感不好」时，**不要凭感觉逐个试**，按下面顺序做一遍就能收敛。
+这套流程在首页 5 个区块上实测，最终手机端审计 `hOverflow:0`、`issueCount:0`。
+
+**第 1 步：先定规范，再动手**
+
+| 层级 | 手机字号 | 说明 |
+|---|---|---|
+| 页面大标题 | 26px | 首屏 H1、区块主标题 |
+| 次级标题 | 22px | 副标题、编号 01-04 |
+| 卡片标题 | 20px | 卡片内的产品名/服务名 |
+
+按钮：高度统一 42px；宽度统一 142px（成对并排的按其父容器均分）。
+区块上下留白：统一 44px。
+
+**第 2 步：字号用内联 clamp，max 必须实测**
+
+先量桌面真实字号再写 clamp（见 8.5）。用桌面画布 **1265** 作基准算 vw：
+
+```js
+const vw = deskPx / 1265 * 100;   // 例：44.4375 / 1265 * 100 = 3.5127
+const st = `font-size:clamp(${mob}px,${vw}vw,${deskPx}px) !important;line-height:normal !important;`;
+// <hX> 与 <span> 都要加，只加一个不生效
+```
+
+**第 3 步：按钮尺寸走 responsiveLayout（见 8.7）**
+
+`components.layout` 和 `components.style` 都会被静默吞掉，别浪费时间。
+
+**第 4 步：区块留白改 `containerLayout.padding`**
+
+```js
+const ptr = ds.components.variants.getPointer(ref, { id: 'variants-xxxx', type: 'variants', pageId });
+const cur = JSON.parse(JSON.stringify(ds.responsiveLayout.get(ptr)));
+cur.containerLayout.padding = { ...cur.containerLayout.padding, top:{type:'px',value:44}, bottom:{type:'px',value:44} };
+try { ds.responsiveLayout.unpin(ptr); } catch (e) {}
+ds.responsiveLayout.update(ptr, cur);
+```
+
+**第 5 步：扫描「硬编码大间距」—— 这是观感差的头号元凶**
+
+按 DOM 顺序取所有组件矩形，找相邻元素间距 > 70px 的：
+
+```js
+const all = [...sec.querySelectorAll('[id^="comp-"]')]
+  .map(k => ({ id: k.id, r: k.getBoundingClientRect() }))
+  .filter(o => o.r.height > 8 && o.r.width > 20)
+  .sort((a, b) => a.r.top - b.r.top);
+for (let i = 1; i < all.length; i++) {
+  const gap = all[i].r.top - all[i-1].r.bottom;
+  if (gap > 70) console.log(all[i-1].id, '→', all[i].id, Math.round(gap));
+}
+```
+
+命中后去查**后一个元素**的 `itemLayout.margins.top`，几乎都是硬值（实测按钮 152px）。
+改小即可，改完区块高度会自然收紧（实测 1086 → 989）。
+
+**第 6 步：双向回归，桌面必须零漂移**
+
+```js
+// 桌面真基线（不要用自己中途存过的基线当基准）
+comp-mxiape63 640 / comp-mx5vsvx4 522 / comp-mx5vz0al 1012
+comp-mx5vhbgg 796 / comp-mx5w4cyy 756
+```
+
+`wix_baseline_diff` 若显示差异，先判断是「回到真基线」还是「真的改坏了」。
+中途存的基线可能是错的 —— 曾因为把标题从 44.4375px 压到 30px 存了错基线，
+后来恢复正确值反而被报成「有差异」。
+
+**验收口径（数值，不靠肉眼）**
+
+```js
+{ overflowX: docW > canvas + 2,      // 必须 false
+  clipped: hs.filter(h => h.scrollWidth > h.clientWidth + 1),  // 必须 []
+  fontSizeDistribution: { '26px': n, '22px': n, '20px': n } }  // 应只有 3 档
+```
+
 ## 9. 数值基线的量取方法（示例值）
 
 下面是一组**示意值**，用来说明怎么记录基线，不是你站点上的真实数据。第一次体检时用自己的读数替换。

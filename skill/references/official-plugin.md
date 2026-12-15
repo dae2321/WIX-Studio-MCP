@@ -33,7 +33,31 @@ scopes          offline_access wix:account   ← 只传 offline_access 会被直
    **必须写 `offline_access wix:account`**，同时 `/register` 与 `/authorize` 两处都要带。
 2. **回调端口残留 → `EADDRINUSE`**
    授权中途被取消时，本地 `127.0.0.1:3399` 监听没释放，下次必然端口冲突。
-   现在 login 前会强制关闭旧监听；若仍冲突，先杀掉占用进程或用 `WIX_OAUTH_PORT` 换端口。
+   根因是回调服务器句柄只赋给了局部变量 `srvRef`，没登记到模块级 `authServer`，
+   导致 `closeAuthServer()` 拿到 `null` 关不掉。现已改为 `O.setAuthServer(srv)` 登记。
+   若仍冲突，先杀掉占用进程或用 `WIX_OAUTH_PORT` 换端口。
+
+### 同意页长什么样（实测 2026-12-15）
+
+登录后停在 `https://mcp.wix.com/authorize/consent?state=...`，页面文案：
+
+```
+Connect wix-studio-mcp-gateway to your Wix account
+<shenzuyan@163.com>   Switch accounts
+By authorizing access, you'll allow this application to:
+  · Access your Wix account information
+  · Manage and edit your Wix sites
+  · Perform actions on your behalf through the Wix platform
+                [ Allow ]   [ Cancel ]
+```
+
+**关键**：底部是 `Allow` 和 `Cancel` 两个并排按钮。
+点 `Cancel`（或误关页面）就会看到 **`Authorization rejected.`** 页面 ——
+这不是服务端拒绝，是**人点了拒绝**。遇到这个提示先回想是不是点错了按钮，
+不要去改 scope 或查账号权限，那些方向都是错的。
+
+已经登录的浏览器能自动点 `Allow`：用 CDP 连上现有会话，
+`page.getByText('Allow', { exact: true }).click()`，回调立刻收到 code。
 
 ### 三条无法绕过的限制
 

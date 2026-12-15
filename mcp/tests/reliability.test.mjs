@@ -83,8 +83,8 @@ test('register all extension tools using real zod schemas',async()=>{
  const {z}=await import('zod');
  const names=[];
  registerStudio({server:{tool:(n,d,s)=>{z.object(s);names.push(n)}},z,state:'.'});
- assert.equal(names.length,38);
- assert.equal(new Set(names).size,38);
+ assert.equal(names.length,42);
+ assert.equal(new Set(names).size,42);
 });
 import {patch,planRows,reverse,requestBody} from '../lib/cms-patch.mjs';
 import fs from 'node:fs';
@@ -201,7 +201,7 @@ test('binding install keeps old page code, stops on concurrent edit and is idemp
  const {registerLibrary}=await import('../lib/library.mjs'),{z}=await import('zod');
  let body='// old',apply;
  const ds={pages:{getCurrentPageId:()=> 'home'},fs:{readFile:()=>body,getVirtualDescriptor:f=>f,writeFile:(_,v)=>body=v,flush:()=>{}}};
- registerLibrary({tool:(n,d,s,f)=>{if(n==='wix_binding_apply')apply=f},z,state:'.',activeSite:()=> 'site',save:()=> 'snapshot',FS_HELPERS:'const __fs=ds.fs,__resolve=f=>f;',dsEval:s=>new Function('ds','return (async()=>{'+s+'})()')(ds)});
+ registerLibrary({tool:(n,d,s,f)=>{if(n==='wix_binding_apply')apply=f},z,state:'.',activeSite:()=> 'site',save:()=> 'snapshot',FS_HELPERS:'const __fs=ds.fs,__resolve=f=>f,__writeChecked='+checkedWrite.toString()+';',dsEval:s=>new Function('ds','return (async()=>{'+s+'})()')(ds)});
  const a={siteId:'site',pageId:'home',binding:{collectionId:'Posts',repeaterId:'cards',sort:'title',fields:[{selector:'label',field:'title',property:'text'}]},dryRun:true};
  const {token}=await apply(a);
  body+=' edit';
@@ -354,4 +354,79 @@ test('structural roles and field paths work with unrelated target component IDs'
  assert.equal(target.missing.length,0);
  assert.deepEqual(target.changes.map(c=>c.value),['News','Read']);
  assert.notEqual(profile(nodes('siteB').slice(1)).fingerprint,template.fingerprint);
+});
+import {canonical,checkedWrite,attach} from '../lib/session.mjs';
+import {sectionPlan} from '../lib/section.mjs';
+test('four Velo aliases target one public page descriptor',()=>{
+ for(const file of ['pages/home.js','public/pages/home.js','src/pages/home.js','src/public/pages/home.js'])assert.equal(canonical(file),'public/pages/home.js');
+ assert.equal(canonical('styles/global.css'),'styles/global.css');
+ assert.throws(()=>canonical('../pages/home.js'));
+});
+test('write timeout after a successful operation does not replay',async()=>{
+ let body='old',count=0;
+ const w={readFile:()=>body,getVirtualDescriptor:x=>x,writeFile:(_,text)=>{body=text;count++;throw Error('timeout')}};
+ const args=[w,x=>x,'public/pages/home.js','old','new'];
+ assert.ok((await checkedWrite(...args)).recovered);
+ assert.ok((await checkedWrite(...args)).unchanged);
+ body='client';await assert.rejects(checkedWrite(...args));assert.equal(count,1);
+});
+test('only opt-in local refused CDP triggers one dedicated launch',async()=>{
+ let starts=0;
+ const dial=async()=>{if(!starts)throw Error('ECONNREFUSED');return 'ok'};
+ const start=()=>starts++;
+ await assert.rejects(attach('http://example.org:9222',dial,true,start));
+ await assert.rejects(attach('http://127.0.0.1:9222',dial,false,start));
+ assert.equal(await attach('http://127.0.0.1:9222',dial,true,start),'ok');
+ assert.equal(starts,1);
+});
+test('section layout retains non-target fields and no-op filters',()=>{
+ const value={containerLayout:{columns:[{},{}],rowGap:{type:'px',value:4}},itemLayout:{gridArea:{rowStart:8}}};
+ const rules=[{variant:'desktop',columns:[1,2],padding:{top:35},margin:{left:{type:'spx',value:90}}}];
+ const [x]=sectionPlan(rules,[{variant:'desktop',value}]);
+ assert.equal(x.after.itemLayout.gridArea.rowStart,8);
+ assert.equal(x.after.containerLayout.rowGap.value,4);
+ assert.deepEqual(sectionPlan(rules,[{variant:'desktop',value:x.after}]),[]);
+ assert.throws(()=>sectionPlan(rules,[{variant:'desktop',value:null}]));
+});
+import {settled,waitStable} from '../lib/persistence.mjs';
+test('save verification waits for four consecutive quiet checks',async()=>{
+ const clean={saved:true,transaction:'1',changesApplied:true,actionsCount:0};
+ let n=0;
+ const r=await waitStable(()=>({...clean,transaction:++n<4?'1':'2'}),async()=>{});
+ assert.equal(r.transaction,'2');assert.equal(n,7);
+ for(const d of [{actionsCount:2},{running:true},{changesApplied:false},{saved:false},{transaction:null}])assert.equal(settled({...clean,...d}),false);
+ await assert.rejects(waitStable(()=>({...clean,actionsCount:1}),async()=>{},4));
+});
+
+import {breakpointEdit,mediaReady,renderedStyle} from '../lib/render-check.mjs';
+import {test as checkRender} from 'node:test';
+import strictRender from 'node:assert/strict';
+checkRender('breakpoints: inherited mobile, explicit create, stale guard and restore',async()=>{
+ const ref={id:'c'},data={desktop:{id:'d'},tablet:{id:'t',componentLayout:{height:42}}};
+ const ds={pages:{getReference:x=>x},components:{},variants:{getPointerWithVariants:(_,v)=>v},
+ breakpoints:{get:()=>({pointers:['mobile','desktop','tablet'].map(id=>({id})),values:[750,2147483647,1000].map(max=>({max}))})},
+ responsiveLayout:{get:p=>data[p===ref?'desktop':p.id],update:async(p,x)=>{data[p.id]=x}},waitForChangesAppliedAsync:async()=>{}};
+ const call=(...args)=>breakpointEdit(ds,ref,'page',...args);
+ const a={variantId:'mobile',heightAuto:true};
+ strictRender.ok((await call(a)).results[0].error);
+ const plan=(await call({...a,createMissing:true})).results;
+ strictRender.equal(plan[0].inheritedFrom,'tablet');
+ strictRender.equal(data.mobile,undefined);
+ strictRender.ok((await call(a,plan)).results[0].verified);
+ strictRender.equal(data.mobile.id,undefined);
+ await strictRender.rejects(call(a,plan),/changed/);
+ strictRender.ok((await call(a,plan,true)).results[0].warning);
+ strictRender.equal(data.mobile.componentLayout.height,42);
+ strictRender.equal(data.tablet.id,'t');
+ strictRender.deepEqual(data.desktop,{id:'d'});
+});
+checkRender('frame: distinguish pending and broken images, flag tiny button labels',async()=>{
+ const img=(src,complete)=>({complete,currentSrc:src,getAttribute:()=>src,naturalWidth:0,closest:()=>null,getBoundingClientRect:()=>({width:30,height:30,top:0,bottom:30})});
+ const root={getBoundingClientRect:()=>({}),getClientRects:()=>[{}],querySelectorAll:s=>s==='img'?[img('',true),img('url',false),img('bad',true)]:[]};
+ const doc={getElementById:()=>root,createElement:()=>({style:{}})};
+ const run=fn=>Function('document','innerHeight','getComputedStyle','return ('+fn.toString()+')')(doc,600,()=>({fontSize:'6px'}));
+ const status=await run(mediaReady)({componentId:'c',timeoutMs:0});
+ strictRender.equal(status.pendingImages.length,2);
+ strictRender.equal(status.missingImages.length,1);
+ strictRender.equal((await run(renderedStyle)('c')).smallText,true);
 });

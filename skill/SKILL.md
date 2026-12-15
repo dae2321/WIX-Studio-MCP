@@ -131,6 +131,7 @@ IDE 网页本身（Monaco 界面）不支持程序化驱动；`scripts/wixctl.mj
 
 1. scope 只写 `offline_access` → Wix 直接 `Authorization rejected`，**必须 `offline_access wix:account`**；
 2. 授权被中断会残留 `127.0.0.1:3399` 监听，导致下次 `EADDRINUSE`。
+   回调服务器句柄必须登记到模块级（`setAuthServer`），否则调用被取消后 `closeAuthServer()` 关不掉它。
 
 若 `wix_auth_login` 在 MCP 进程内报 `fetch failed`（网络策略），改用同目录的 `node oauth-login.mjs`：
 它用已登录 Wix 的 Edge 自动点 Allow，把 token 写进同一个 `.state/wix-oauth.json`，MCP 无需重启即可生效。
@@ -186,15 +187,15 @@ node scripts/wixctl.mjs copyall ide .tmp/current-file.txt         # 读取当前
 - 状态栏底部 `Sync site (last synced …)` 表示同步状态；**不要点它**。
 - 详细快捷键与目录说明见 `references/wix-ide.md`。
 
-## 三、官方 Wix MCP（数据层，只读）
+## 三、官方 Wix MCP（数据层）
 
 以下为历史名称。在当前客户端使用 wix_official_tools 枚举，再由 wix_official_call 调用相应方法。
 
-| 工具 | 只读用途 |
+| 工具 | 用途 |
 |---|---|
 | `mcp_wix_ListWixSites` | 列出账号站点，确认 siteId |
 | `mcp_wix_GetSiteContext` | 读取当前站点上下文 |
-| `mcp_wix_ExecuteWixAPI` | 用 `wix.request` 调 REST，**只允许 GET**，`hasMutations:false` |
+| `mcp_wix_ExecuteWixAPI` | 用 `wix.request` 调 REST；**GET/POST 都有**，查询类接口多为 POST |
 | `mcp_wix_SearchWixRESTDocumentation` | 找接口文档 |
 | `mcp_wix_ReadFullDocsArticle` | 读文档正文 |
 
@@ -204,7 +205,15 @@ node scripts/wixctl.mjs copyall ide .tmp/current-file.txt         # 读取当前
 - `site-properties/v4/properties` 没有配色/主题字段，站点整体配色只能看编辑器。
 - Studio 1 不支持 `StartStudioTwoSite` 的远程开发机方案。
 
-调用约束与只读配方见 `references/official-mcp.md`。
+**`ExecuteWixAPI` 的 `code` 必须是函数表达式** `async () => {...}`；写成脚本体（顶层 `const`/`await`/`return`）会被拒。
+`sourceDocUrls` 是必填数组，漏了报 `-32602`。
+
+**判断应用是否安装，不要靠编辑器里有没有相关页面推断**：首页存在 `Products (List)/(Item)`
+动态页并不等于装了 Wix Stores（实测该站 Stores 未安装，页面数据来自自建 CMS 集合）。
+唯一可靠方法是查 `GET /apps-installer-service/v1/app-instances` 的 `appDefId` 列表，
+详见 `references/official-mcp.md`。
+
+调用约束与配方见 `references/official-mcp.md`。
 
 ## 四、制作和保存
 
@@ -333,8 +342,8 @@ wix_layout_restore({ backup: "<文件名>", componentId: "comp-x" }) // 只还�
 
 - `references/studio-ui-map.md`：Studio 编辑器界面与只读巡检路线
 - `references/wix-ide.md`：IDE 文件树、快捷键、取码流程
-- `references/official-mcp.md`：官方 MCP 只读工具与调用约束
-- `references/official-plugin.md`：官方 MCP 聚合、OAuth 授权与工具清单
+- `references/official-mcp.md`：官方 MCP 调用约束、**如何判断应用是否真的安装**
+- `references/official-plugin.md`：官方 MCP 聚合、OAuth 授权、同意页结构与工具清单
 - `references/dashboard-capabilities.md`：**后台 73 个入口哪些能管、哪些只能人工**（实测清单）
 - `references/layout-and-style.md`：响应式布局模型、重叠诊断与样式写入
 - `references/safety.md`：权限分级、红线动作、连接与故障处理
@@ -457,3 +466,10 @@ node skill/scripts/wixcdp.mjs shot <file> --site=<metaSiteId>
 多页先用 wix_workflow_plan，核对后用 wix_workflow_run 分批执行。只读检查仅传页面 ID。续做沿用同一 jobId，复制未确认时停止重放。见 references/production.md 第 1.8.0 节。
 ## 1.9.0 原生开发流程
 HTML 到原生组件先读 references/production.md 第 1.9.0 节，按 wix_build_blueprint、wix_component_map、工作流预检、复制填充、布局、面板连接和截图比对顺序处理。模板与面板验证不能替代真实预览验收。
+## 2.0.0 会话、素材和区块
+
+先用 wix_bootstrap 传 editorUrl 和 siteId 绑定本次进程。地址必须匹配。专用 Edge 未启动时可传 startEdge:true，仅本机 9222 拒绝连接时才启动已有独立配置。也可按需启用 WIX_AUTO_EDGE=1。切换进程后重新指定站点，禁止根据旧配置猜测客户目标。
+布局任务优先用 wix_section_configure 传 siteId、pageId、rootId，读取 stateBefore。layouts 每项含 variant 和可选 margin、padding、columns、columnGap、rowGap。四边支持 px 数值或 {type:"spx",value:90}。align 项为 id、variant、value。回传 token 和 dryRun:false 写入，按 backupId 使用 wix_native_restore。只改显式布局。保留客户正式图片、视频、联系方式、CMS 绑定；参考截图中的示例素材不能替换正式素材，除非用户明确要求。复杂富文本图片另行处理。
+页面代码路径统一为 public/pages/{pageId}.js，先备份再核对原始值并回读。写入状态不明先检查，禁止直接重放。node cli.mjs batch jobs.json 使用单一连接按顺序执行 [{name,args}]，任一失败停止，不提供跨步骤事务。仅使用审核过的任务文件。
+保存前用 wix_draft_check 传 siteId、pageId、ids 记录指纹，重开编辑器后用 checkpointId 复查。sameDocument 为 true 仅表示当前文档检查；matched 为 false 须先核实差异。WIX_REQUIRE_TARGET=1 启动时忽略旧站点配置，先用 wix_bootstrap 指定目标。
+2.0.1 用 wix_save_verify 传 siteId、pageId、checkpointId。默认 status 只读，saveReload 保存后重载，reloadOnly 仅重载，两者需 confirm:true。核实无其他未保存操作，连续四次确认安静后才允许重载。只对指定组件负责，未包含的公共页脚和代码另验。
