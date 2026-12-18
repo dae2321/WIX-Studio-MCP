@@ -1,3 +1,4 @@
+import {textStructure} from './native-first.mjs';
 export function identity(url) {
   try {
     const u=new URL(url);
@@ -24,7 +25,7 @@ export function validateRichText(html){
   if(/(?:grid-template(?:-columns|-rows)?|gap|justify-content|flex-wrap|align-items)\s*:/i.test(html))issues.push('布局属性可能被过滤，请用原生网格');
   if(/(?:^|[;"'\s])(?:min-)?width\s*:\s*(?:[3-9]\d\d|\d{4,})px/i.test(html))issues.push('固定宽度可能导致窄屏溢出');
   for(const a of html.match(/<a\b[^>]*>/gi)||[])if(!/\s(?:href|dataquery)\s*=\s*["'][^"']+["']/i.test(a))issues.push('空链接');
-  return [...new Set(issues)];
+  return [...new Set([...issues,...textStructure(html).issues.filter(i=>!i.startsWith('请将文字定位')||!issues.some(j=>j.startsWith('布局属性')))])];
 }
 // Runs in the renderer. A route change can precede the actual view by seconds.
 export async function waitForPage(ds,pid,timeout=25000){

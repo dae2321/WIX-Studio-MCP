@@ -59,7 +59,7 @@
 
 1. `wix_ui_panel_state` → 断点是否正确、有无弹窗、画布宽度多少
 2. 有弹窗 → `wix_ui_close_overlays`
-3. 断点不对 → `wix_ui_click({hook:"breakpoint-1001-up"})`
+3. 断点不对 → `wix_set_breakpoint({device})`（会先展开 BREAKPOINTS 面板再点，并回读 deviceType 校验）
 4. 画布宽度不是 1485 → `wix_set_canvas`
 5. 量测 → `wix_sections_audit` / `wix_measure`
 6. 截图 → `wix_shot_section`（只要画布）或 `wix_ui_shot_window`（要界面）
@@ -73,6 +73,19 @@
 - `tabs_claim` 报 “tab does not exist”，因为 tab id 会重排
 
 所以：UI 能力直接做进 `wix_studio` 这一个 MCP，用 `wix_ui_*` 前缀与 API 能力区分。
+
+## 浏览器为什么不能「用完就关」（重要）
+
+`connectOverCDP` 的 `browser.close()` **只断开 Playwright 与浏览器的连接，不会杀掉 Edge 进程**（已实测验证）。但下面三件事会真的让浏览器消失，看起来就像「用完就被关掉」：
+
+1. **`wix_publish` 之后 Wix 会关掉编辑器标签。** 如果它是 Edge 里唯一的标签，Edge 会连窗口一起退出，9222 端口随之消失，下次必须重启浏览器并重新登录。
+   → 已修：`connect()` 会补一个空白**守护标签**，发布后也会检查并在标签清零时补回。
+2. **MCP 进程自身频繁重启。** 只要客户端换会话或断流，进程就以 `stdin.end` 退出；历史上一天重启过 150+ 次。进程退出点绝不能调 `browser.close()` / `kill()`，否则会连带杀掉用户已登录的浏览器。
+   → 已修：`shutdown()` 显式只断连接、保留浏览器，并打日志 `process.shutdown.browser_kept`。
+3. **空闲 15 分钟的 `cdp.idle.detached`。** 它只丢弃本进程的连接引用，不关闭页面、不关闭浏览器。
+   → 已修：日志与注释明确语义，禁止在此处调用任何 page/context/browser 的 close。
+
+排查「浏览器没了」时按此顺序确认：`curl 127.0.0.1:9222/json/version` 是否有响应 → 日志里最后一条是 `process.shutdown` 还是 `browser.keeper` → 是否有其他 MCP 也在连 9222。
 
 ## IDE 页面的定位
 

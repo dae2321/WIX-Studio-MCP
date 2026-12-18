@@ -10,7 +10,8 @@ export async function native(ds,a){
  const start=ref(a.rootId||a.pageId);
  const eq=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
  const ptr=(r,v)=>{
- const i=bp.findIndex(b=>b.id===v);if(i<0)throw Error('断点不存在');
+ const i=bp.findIndex(b=>b.id===v);
+ if(i<0)throw Error('断点不存在: '+v+'。有效 variant 为 '+bp.map(b=>b.id).join(' / ')+'（来自 wix_page_audit 的 grid[].levels[].variant 或 wix_get_breakpoint_layout，不要传页面 id 或组件 id）');
  return i?ds.variants.getPointerWithVariants(r,bp[i]):r;
  };
  const data=r=>ds.components.data.get(r);
@@ -61,6 +62,22 @@ export async function native(ds,a){
  for(const g of a.grids||[]){
   const ids=children(start).map(r=>r.id);
   if(!ids.length||ids.length!==g.cells.length||ids.some(id=>!g.cells.some(c=>c.id===id)))throw Error('必须指定容器全部直接子项');
+  // 拒绝把"重叠布局"压平：若两个子项的 gridArea 有交集（叠在同一格），
+  // 或某子项跨多行（在垂直方向与其他子项并排叠加），强制按 cells 重排会撑高区块并产生溢出，
+  // 且快照只存布局不存组件树，删改后无法复原。实测事故：首页 The Problem 372→772。
+  const areas=children(start).map(r=>{
+   const l=ds.responsiveLayout.get(ptr(r,g.variant));
+   const a=l?.itemLayout?.gridArea;
+   if(!a)return null;
+   return {id:r.id, rs:a.rowStart, re:a.rowEnd??a.rowStart+1, cs:a.columnStart, ce:a.columnEnd??a.columnStart+1};
+  }).filter(Boolean);
+  const overlap=new Set();
+  for(let i=0;i<areas.length;i++)for(let j=i+1;j<areas.length;j++){
+   const x=areas[i],y=areas[j];
+   const hit=x.rs<y.re&&y.rs<x.re&&x.cs<y.ce&&y.cs<x.ce;
+   if(hit){overlap.add(x.id);overlap.add(y.id)}
+  }
+  if(overlap.size)throw Error('容器内子项 gridArea 互相重叠（叠层布局），wix_card_grid 会把它压平成单格并撑高区块，已拒绝：'+[...overlap].join(', ')+'。这类容器请用 wix_update_responsive_layout 调 margin/justifySelf/宽度，或用 wix_set_layout 微调。');
   for(const r of [start,...children(start)]){
    const before=ds.responsiveLayout.get(ptr(r,g.variant));
    if(!before)throw Error('断点缺少显式布局 '+r.id);

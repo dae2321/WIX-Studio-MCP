@@ -9,7 +9,8 @@
 |---|---|---|
 | 写了 `#comp-xxx` 但颜色/字号不生效 | 编译期把选择器里的组件 id 加 `wixui-` 前缀，与真实 DOM 不匹配 | 不要用组件 id 写选择器 |
 | `[id$="comp-xxx"]`、`[id*="mx5vsvxp"]` 同样失效 | 同上，属性值里的 id 也会被改写 | 同上 |
-| `p + p { margin-top }` 变成空规则 | 相邻兄弟选择器被丢弃 | 改用内容层插空段 |
+| 写了 `.wixui-button { ... }` 但 hover 完全不生效 | 编译期把自定义 class 也加 `wixui-` 前缀：`.wixui-button` → **`.wixui-wixui-button`**，与真实 DOM 不匹配（2026-12-18 实测） | 绝不在 global.css 里写 class 选择器；改用标签 / 属性 / `:has()` 结构选择器，例如 `main a[href]:has(> span)` |
+| `p + p { margin-top }` 变成空规则 | 相邻兄弟选择器被丢弃 | 改用原生网格或堆栈间距 |
 | `margin / padding / display / width / height` 被剥离 | 编译器白名单不含布局属性 | 布局改动走 `responsiveLayout.update` |
 | 只有 `font-size` 生效、`color` 没生效 | 被 `.rich-text__text` 的 `!important` 压过 | 选择器提高特异性并加括号到 `span` |
 
@@ -449,7 +450,7 @@ Banner 容器     <宽>×<高>          （背景图按容器比例裁切，加�
 | 调整区块顺序 | `wix_reorder_sections` / `wix_reindex_rows` |
 | 显示或隐藏区块 | `wix_set_section_visible` |
 | 读写自定义 CSS | `wix_css_get` / `wix_css_set` |
-| 富文本段间距 | `wix_rich_text_gap` |
+| 段间距 | 原生网格 rowGap 或堆栈间距 |
 | 统一画布宽度 | `wix_set_canvas` |
 | 切换断点 | `wix_set_breakpoint` |
 | 读手机/平板断点布局 | `wix_get_breakpoint_layout` |
@@ -562,11 +563,75 @@ ds.components.design.update(secRef, dn);
 | **`grid-template-columns`** | ❌ 被剥离 |
 | **`class` 属性 / `<style>` 标签** | ❌ 整个移除 |
 
-**推论**：复杂多列布局不要指望富文本内联样式，两条可靠路径：
+多列内容用原生网格与独立文字组件，移动端单独排版。富文本表格即便显示正常，进入原生编辑也可能改变结构。
 
-1. **原生网格**：区块 `containerLayout.columns` + 子项 `gridArea`（桌面精确，手机需另写断点）
-2. **`<table>` 布局**：`table` / `tr` / `td` 不会被清洗，`table-layout:fixed` + `width:33.33%`
-   就能做等宽三列，且窄屏自然压缩。做「三卡片一排」这类结构最省事。
+### 13.1 改字体「调用成功但界面没变化」的根因（2026-12 实战）
+
+`wix_set_text_style` 只写组件级 style（`ds.components.style.update`）。但 **WRichText 的可见字体来自 HTML 内联样式**，与组件级 style 无关。若 `data.text` 里已有 `<span style="font-family:arial">`，改组件级样式会被完全覆盖——返回值正常，画布一点不动。
+
+排查方法（一行就能确认）：
+
+```js
+getComputedStyle(document.getElementById(id).querySelector('span')).fontFamily
+```
+
+修复：已在 `wix_set_text_style` 内自动同步内联样式（`lib/inline-style.mjs`）。它会把 `color/fontSize/fontFamily/fontWeight/fontStyle/textAlign/lineHeight/letterSpacing/textDecoration` 写进 HTML 内联样式并回读核对，返回 `inlinePatched` 与 `inlineApplied`。所以现在：
+
+- 传给 `wix_set_text_style` 的字体类属性**会真正生效**
+- 返回里 `inlineApplied` 是回读值，应当与传入值一致
+- 客户日后在编辑器里改这些文字时，字体可能回落成组件默认值——这是富文本内联写法的固有代价，需要在交付说明里提示
+
+## 13.2 改区块背景「写了却看不见」——global.css 的 !important
+
+这是比字体更隐蔽的坑。`wix_set_section_background` 把颜色写进 `style.properties.bg` 与 `design.background.color`，**数据完全正确**，`section` 的 `computedStyle.backgroundColor` 也是新颜色，但画面上仍是旧色。
+
+原因：Studio 区块背景的真实渲染层是 `[data-testid="colorUnderlay"]`，而站点 `global.css` 里常有这种规则：
+
+```css
+section:has(> [data-motion-part~="comp-xxxx"]) > [data-hook="bgLayers"] [data-testid="colorUnderlay"]{
+  background: linear-gradient(90deg,#eaf2f7 0 47%,#fff 47%) !important;
+}
+```
+
+`!important` 压过一切原生写入。识别与处理：
+
+1. `wix_set_section_background` 现在会在 `effective.colorMatches === false` 时返回 `warning` + `cssOverride`（已定位的覆盖规则）
+2. `wix_css_get` 读全量 CSS，搜 `colorUnderlay` + 组件 id
+3. 用 `wix_css_set` 整文件覆盖删改这些规则，**背景才真正变色**
+4. 判断"背景到底生效没有"，不要看 `style.properties.bg`，要看 `effective.colorMatches` 或对截图采样像素
+
+同理：截图工具的 `wix_shot_section` 走 CDP `clip`，采到的是**合成后画面**，所以它能正确反映 CSS 覆盖后的真实颜色——用它验收背景改动的结果最可靠。
+
+### 13.2.1 页面上的「装饰图形」藏在 bgMedia 的 data-URI 背景里（2026-12-18 实战）
+
+客户报「这里重叠了」，截图是一个声波图形被一条横线穿过。按常规思路查 `<img>` / `<svg>` / 元素级横线，**全部查不到**：
+
+- `document.querySelectorAll('img')` 里没有声波（它不是图片组件）
+- `document.querySelectorAll('svg')` 返回 0（它不是 SVG 元素）
+- 找 `height <= 6 && width > 300` 的细线元素也返回空（分隔线不是独立元素）
+
+真实结构：
+
+| 视觉 | 真实载体 |
+|---|---|
+| 声波图形 | 区块 `[data-motion-part~="BG_MEDIA"]` 上 CSS 注入的 `background: url("data:image/svg+xml,...")` |
+| 分隔线 | 段落 `<p>` 自身的 `background:linear-gradient(...) 0 0 / 100% 2px no-repeat` |
+
+**排查顺序（照这个做能一次定位）**：
+
+```js
+// 1. 谁有 SVG data-URI 背景
+document.querySelectorAll('*').forEach(el => {
+  const bi = getComputedStyle(el).backgroundImage;
+  if (bi && bi.includes('data:image/svg')) { /* 记 rect + id + 归属 section */ }
+});
+// 2. 归属区块：从 bgMedia_<id> 反查，或用 closest('section')
+// 3. 线条：读子元素 computed backgroundImage 是否含 linear-gradient，不要找 border / 细元素
+```
+
+**算重叠**：把 `background-size` 换成像素（`192px auto` 时高度 = 192 × 60/252 ≈ 46px），`background-position` 的 y + 高度 vs 分隔线的 `rect.y - section.rect.y`。差值为正才是安全间隙。
+
+**改法**：只改 `background-position` / `background-size`，三档断点一起改。手机端注意标题会换行，声波要贴住标题**最后一行**的右侧，`top` 反而要更大。
 
 ## 14. 移动端断点写入的正确入口（之前一直写不进去的根因）
 
@@ -601,7 +666,7 @@ ds.responsiveLayout.update(ptr, base);
   但 `update()` 的返回值可能是 `null`/`false`，**不要用它判断成败**，要看回读值和 DOM。
 - 页面切换后要 `await sleep(3500~4500)` 再取断点，否则拿到的是上一页的数据。
 
-## 15. 已搭建成果（Beyond the Classroom，5 页）
+## 15. 历史案例（含旧式富文本拼版，请勿直接复用）（Beyond the Classroom，5 页）
 
 用 `skill/scripts/` 下这套脚本一次成型，可作为同类模板：
 

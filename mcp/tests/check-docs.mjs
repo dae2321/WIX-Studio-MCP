@@ -7,8 +7,7 @@ const server = fs.readFileSync(path.join(ROOT, "mcp/server.js"), "utf8");
 const official = fs.readFileSync(path.join(ROOT, "mcp/lib/official.mjs"), "utf8");
 
 const real = new Set();
-for (const m of server.matchAll(/^server\.tool\(\s*\n?\s*"(wix_[a-z0-9_]+)"/gm)) real.add(m[1]);
-for (const m of server.matchAll(/^server\.tool\("(wix_[a-z0-9_]+)"/gm)) real.add(m[1]);
+for (const m of server.matchAll(/^server\.tool\(\s*\n?\s*['"](wix_[a-z0-9_]+)['"]/gm)) real.add(m[1]);
 for (const m of official.matchAll(/"(wix_(?:auth|official)[a-z0-9_]*)"/g)) real.add(m[1]);
 
 for (const file of ['studio','cms','library','review','workflow','production','connect','section','persistence']) {

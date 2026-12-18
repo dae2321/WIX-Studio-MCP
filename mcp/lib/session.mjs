@@ -50,3 +50,21 @@ export async function attach(url,dial,allow,start=startDedicated){
  return dial(url);
  }
 }
+
+// Track inactivity between serialized tool calls, never during one.
+export function idleLease(release, ms, timer=setTimeout) {
+ let handle, pending=Promise.resolve();
+ return {
+  async begin(){ clearTimeout(handle); await pending },
+  end(){
+   clearTimeout(handle);
+   if(Number.isFinite(ms)&&ms>0&&ms<=2147483647){
+    handle=timer(()=>{pending=Promise.resolve().then(release).catch(()=>{})},ms);
+    handle.unref?.();
+   }
+  }
+ };
+}
+export function mayStart(explicit, prior, policy){
+ return explicit ?? (policy==='1'||(prior && policy!=='0'));
+}

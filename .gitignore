@@ -5,6 +5,12 @@ node_modules/
 .state/
 *.log
 
+# 临时产物与实验脚本
+.tmp/
+mcp/wix-upload.mjs
+mcp/wix-upload2.mjs
+mcp/wix-net-probe.mjs
+
 # 编辑器
 .vscode/
 .idea/

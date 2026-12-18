@@ -1,3 +1,4 @@
+import {checkTextWrites} from './native-first.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
@@ -51,6 +52,8 @@ export function workflow({state,activeSite,execute,navigate,save}){
  })),complete:j.pages.every(p=>p.status==='verified'),published:false});
  async function plan({siteId,pages},signal){
   if(new Set(pages.map(p=>p.pageId)).size!==pages.length)throw Error('页面重复');
+  // Workflows have no blanket exception. Isolate exceptional text in a targeted operation.
+  for(const p of pages)checkTextWrites(p.changes||[]);
   const j={id:randomUUID(),siteId,pages:[]};
   for(const a of pages){
    signal?.throwIfAborted();
@@ -61,6 +64,7 @@ export function workflow({state,activeSite,execute,navigate,save}){
    if(warnings.some(w=>w.issue.startsWith('活动')))throw Error('富文本含活动内容');
    const patch=gridPlan(grid,orders);
    if(changes.length)patch.push(...await execute('plan',{pageId,changes}));
+   checkTextWrites(patch.map(x=>({id:x.id,text:x.after?.text})));
    const {restored}=patch.length?await execute('apply',{pageId,plan:patch,checkOnly:true}):{restored:[]};
    const remaining=patch.filter((_,i)=>!restored.includes(i));
    const prepared=[];
@@ -90,6 +94,7 @@ export function workflow({state,activeSite,execute,navigate,save}){
    fs.writeFileSync(fd,JSON.stringify({pid:process.pid,at:new Date()}));
    const j=load();
    if(token!==j.token||token!==digest([j.id,siteId,j.pages.map(p=>[p.pageId,p.patch,p.copies])]))throw Error('计划已变更或 token 无效');
+   for(const p of j.pages)if(p.status!=='verified')checkTextWrites(p.patch.map(x=>({id:x.id,text:x.after?.text})));
    let n=0;
    for(const p of j.pages){
     if(p.status==='verified')continue;

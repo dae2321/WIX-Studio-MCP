@@ -83,8 +83,9 @@ test('register all extension tools using real zod schemas',async()=>{
  const {z}=await import('zod');
  const names=[];
  registerStudio({server:{tool:(n,d,s)=>{z.object(s);names.push(n)}},z,state:'.'});
- assert.equal(names.length,42);
- assert.equal(new Set(names).size,42);
+ assert.ok(names.includes('wix_text_edit_check'));
+ assert.equal(names.length,43);
+ assert.equal(new Set(names).size,43);
 });
 import {patch,planRows,reverse,requestBody} from '../lib/cms-patch.mjs';
 import fs from 'node:fs';
@@ -429,4 +430,95 @@ checkRender('frame: distinguish pending and broken images, flag tiny button labe
  strictRender.equal(status.pendingImages.length,2);
  strictRender.equal(status.missingImages.length,1);
  strictRender.equal((await run(renderedStyle)('c')).smallText,true);
+});
+
+import {idleLease,mayStart} from '../lib/session.mjs';
+test('CDP recovery honors explicit and environmental settings',()=>{
+ assert.equal(mayStart(false,true,'1'),false);
+ assert.equal(mayStart(undefined,true,'0'),false);
+ assert.equal(mayStart(undefined,false,undefined),false);
+ assert.equal(mayStart(undefined,true,undefined),true);
+ assert.equal(mayStart(true,false,'0'),true);
+});
+test('active tools cancel idle release and the next call waits for detach',async()=>{
+ let count=0,done;
+ const lease=idleLease(()=>new Promise(resolve=>{count++;done=resolve}),10);
+ lease.end(); await lease.begin();
+ await new Promise(r=>setTimeout(r,25));assert.equal(count,0);
+ lease.end();await new Promise(r=>setTimeout(r,25));assert.equal(count,1);
+ let entered=false;
+ const next=lease.begin().then(()=>{entered=true});
+ await Promise.resolve();assert.equal(entered,false);
+ done();await next;assert.equal(entered,true);
+});
+test('zero disables idle timers',()=>{
+ idleLease(()=>{},0,()=>assert.fail('unexpected timer')).end();
+});
+
+import {profile as browserProfile,reserve} from '../lib/browser-profile.mjs';
+test('explicit embedded endpoints never inherit Edge',()=>{
+ const env={WIX_BROWSER_MODE:'embedded'};
+ assert.throws(()=>browserProfile(env,'http://127.0.0.1:9222'));
+ assert.throws(()=>browserProfile({...env,WIX_EMBEDDED_CDP_URL:'http://example.org:1234'}));
+ assert.equal(browserProfile({...env,WIX_EMBEDDED_CDP_URL:'http://localhost:9222'}).dedicated,false);
+});
+test('built-in browser is the default channel',()=>{
+ const p=browserProfile({WIX_EMBEDDED_CDP_URL:'http://127.0.0.1:9333'},'http://127.0.0.1:9222');
+ assert.equal(p.mode,'embedded');
+ assert.equal(p.url,'http://127.0.0.1:9333');
+ assert.equal(p.dedicated,false);
+ assert.equal(p.source,'embedded');
+ assert.equal(browserProfile({},'http://127.0.0.1:9222').mode,'edge');
+ assert.equal(browserProfile({WIX_BROWSER_MODE:'edge',WIX_EMBEDDED_CDP_URL:'http://127.0.0.1:9333'},'http://127.0.0.1:9222').mode,'edge');
+});
+test('Windows CDP operations exclude competing clients',{skip:process.platform!=='win32'},async()=>{
+ const key='test-'+process.pid;
+ const free=await reserve(key);
+ try{await assert.rejects(reserve(key))}finally{free()}
+ (await reserve(key))();
+});
+
+
+import {textStructure,checkTextWrites,checkVisualCode,compareTextState} from '../lib/native-first.mjs';
+test('native text: retain inline formatting but stop mixed blocks, layout markup and empty spacing',()=>{
+ for(const html of ['<h2>Our Team</h2>','<p><span title="a > b">Name</span><br><a dataquery="#link">Role</a></p>','plain 2 < 3','<p>&lt;table&gt;</p>']){
+   assert.equal(textStructure(html).nativeReady,true);
+   assert.doesNotThrow(()=>checkTextWrites([{html}]));
+ }
+ for(const html of ['<H2>Our Team</H2><p>A</p>','<p>A</p><p><br></p>','<table><tr><td>A</td></tr></table>','<p>bad','<p>one</p>two','<p style="display:grid">one</p>']){
+   assert.equal(textStructure(html).nativeReady,false);
+   assert.throws(()=>checkTextWrites([{componentId:'one',html:'<p>OK</p>'},{componentId:'two',html}]),/WIX_NATIVE_FIRST.*two/);
+   assert.ok(validateRichText(html).length);
+ }
+ const why='A legacy field requires one formatted CMS value';
+ assert.doesNotThrow(()=>checkTextWrites([{text:'<p>one</p><p>two</p>'}],why));
+ assert.throws(()=>checkTextWrites([{text:'<script>alert(1)</script>'}],why),/活动/);
+});
+test('native visual guard allows removing legacy effects and ordinary Velo logic',()=>{
+ assert.throws(()=>checkVisualCode('global.css','','h2{position:absolute}'),/WIX_NATIVE_FIRST/);
+ assert.throws(()=>checkVisualCode('a.js','',"$w('#a').onViewportEnter(run)"),/WIX_NATIVE_FIRST/);
+ assert.doesNotThrow(()=>checkVisualCode('a.js','','const items = await getItems()'));
+ assert.doesNotThrow(()=>checkVisualCode('a.css','a{}\nb{}','b{}'));
+ assert.doesNotThrow(()=>checkVisualCode('a.css','','a{}','The requested mask is unavailable in the native image panel'));
+});
+test('compare no-op editor exits and catch typography, resizing, media movement and wrong breakpoints',()=>{
+ const b={siteId:'s',pageId:'a',width:1280,items:[{id:'t',typography:['H2'],h:36},{id:'photo',x:40}]};
+ const n=structuredClone(b);n.items[0].h+=0.4;
+ assert.ok(compareTextState(b,n).unchanged);
+ n.items[0].typography=['P'];n.items[0].h=620;n.items[1].x=120;
+ assert.deepEqual(compareTextState(b,n).changes.map(c=>c.fields),[['typography','h'],['x']]);
+ assert.throws(()=>compareTextState(b,{...n,width:390}));
+});
+test('later risky pages stop workflow before navigation or writes',async()=>{
+ let touched=false;
+ await assert.rejects(workflow({state:'.',navigate:()=>{touched=true}}).plan({siteId:'s',pages:[{pageId:'a'},{pageId:'b',changes:[{id:'danger',text:'<h1>T</h1><p>B</p>'}]}]}),/WIX_NATIVE_FIRST/);
+ assert.equal(touched,false);
+});
+
+test('native text: one paragraph with simulated metric rows is not a single editable unit',()=>{
+ const html='<p><span>0.5–3 m</span><br />Detection range<br>Up to 8 h<BR>Continuous use<br>50 g<br>Frame weight<br>15–20 FPS<br>On-device inference</p>';
+ assert.equal(textStructure(html).nativeReady,false);
+ assert.throws(()=>checkTextWrites([{id:'spec',text:html}]),/WIX_NATIVE_FIRST/);
+ assert.equal(textStructure('<h1>EiffelSight<br>AI Glasses</h1>').nativeReady,true);
+ assert.equal(textStructure('<p>One<br>Two<br>Three<br>Four</p>').nativeReady,true);
 });

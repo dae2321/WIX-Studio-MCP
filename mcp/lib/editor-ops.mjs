@@ -2,6 +2,27 @@
 export async function editor(ds,args){
   const {pageId,op}=args,ref=id=>({id,type:'DESKTOP'});
   const current=()=>{if(ds.pages.getCurrentPageId()!==pageId)throw Error('当前页面与指定 pageId 不符')};
+  // 入口处按需切页：每个 CLI 进程都从默认页开始，调用方已明确指定 pageId 时
+  // 自动导航过去比直接报「页面不符」更省一轮往返。写操作里仍用严格 current()。
+  if(ds.pages.getCurrentPageId()!==pageId){
+    const known=ds.pages.getPagesList().some(p=>p.id===pageId);
+    if(known){
+      await ds.pages.navigateTo(pageId);
+      const end=Date.now()+25000;
+      let stable=0,prev='';
+      while(Date.now()<end){
+        await new Promise(r=>setTimeout(r,200));
+        if(ds.pages.getCurrentPageId()!==pageId){stable=0;continue}
+        const root=document.getElementById('PAGE_SECTIONS'+pageId)||document.getElementById(pageId);
+        if(!root||!root.isConnected){stable=0;continue}
+        const sig=[...root.querySelectorAll('section')].filter(x=>x.offsetWidth).map(x=>x.id+':'+x.offsetHeight).join(',');
+        if(!sig&&!root.getClientRects().length){stable=0;continue}
+        stable=prev===sig?stable+1:0;prev=sig;
+        if(stable>=3){try{await ds.waitForChangesAppliedAsync()}catch{}break}
+      }
+      if(ds.pages.getCurrentPageId()!==pageId)throw Error('已请求切页但仍未就绪 '+pageId);
+    }
+  }
   current();
   if(op==='seoRead'||op==='seoWrite'){
     const get=()=>ds.pages.data.get(pageId);
@@ -24,6 +45,28 @@ export async function editor(ds,args){
   const layout=(r,i)=>i?ds.variants.getPointerWithVariants(r,bp.pointers[i]):r;
   const read=(r,i)=>ds.responsiveLayout.get(layout(r,i));
   const eq=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
+  if(op==='textState'){
+    const items=[];
+    const round=x=>Math.round(x*10)/10;
+    for(const r of all.values()){
+      if(r.id===pageId)continue;
+      const d=ds.components.data.get(r);
+      const html=d?.text??d?.richText?.text;
+      if(typeof html!=='string'&&!d?.image)continue;
+      const el=document.getElementById(r.id),b=el?.getBoundingClientRect();
+      const item={id:r.id,html:html??'',visible:!!(b?.width&&b?.height&&getComputedStyle(el).visibility!=='hidden')};
+      if(item.visible){
+        Object.assign(item,{x:round(b.left+scrollX),y:round(b.top+scrollY),w:round(b.width),h:round(b.height)});
+        item.typography=[...el.querySelectorAll('h1,h2,h3,h4,h5,h6,p,span')].map(n=>{
+          const s=getComputedStyle(n);
+          return [n.tagName,s.fontFamily,s.fontSize,s.fontWeight,s.color,s.lineHeight,s.textAlign,s.letterSpacing].join('|');
+        });
+      }
+      items.push(item);
+    }
+    current();
+    return {width:innerWidth,items};
+  }
   if(op==='inspect'){
     const parent=document.getElementById('PAGE_SECTIONS'+pageId)||document.getElementById(pageId);
     if(!parent)throw Error('页面尚未渲染');

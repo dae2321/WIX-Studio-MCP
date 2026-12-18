@@ -1,14 +1,18 @@
 # WIX Studio MCP
 
-**Drive the Wix Studio editor from an AI agent.** 136 MCP tools that read and write real pages, sections, responsive layout, breakpoints and CSS — through the editor's own internal API.
+## 2.3 原生可编辑性
+
+默认使用可视化原生组件、布局和动画。用 wix_validate_rich_text 检查单个文字内容，wix_page_audit 查找现有风险。wix_text_edit_check 先采集 pageId，再在同一个进程传入 pageId 和 baselineId 检查实际编辑退出前后的变化。不要用两个独立 CLI 进程比对。结构检查不执行双击，不能代替人工或界面操作验证。新增 CSS、识别到的脚本动效或特殊混排须填写 nativeLimitation 说明原生能力的具体限制。它独立于 force，恢复和通用调试接口不属于结构拦截范围。
+
+**Drive the Wix Studio editor from an AI agent.** 141 MCP tools that read and write real pages, sections, responsive layout, breakpoints and CSS — through the editor's own internal API.
 
 [![WIX Studio MCP — hero](docs/preview.png)](https://dae2321.github.io/WIX-Studio-MCP/)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org)
 [![MCP](https://img.shields.io/badge/MCP-compatible-blue.svg)](https://modelcontextprotocol.io)
-[![Tools](https://img.shields.io/badge/tools-136-informational.svg)]()
-[![Version](https://img.shields.io/badge/version-2.0.1-blue.svg)]()
+[![Tools](https://img.shields.io/badge/tools-141-informational.svg)]()
+[![Version](https://img.shields.io/badge/version-2.4.0-blue.svg)]()
 
 ```bash
 git clone https://github.com/dae2321/WIX-Studio-MCP.git && cd WIX-Studio-MCP/mcp && npm install
@@ -26,7 +30,7 @@ git clone https://github.com/dae2321/WIX-Studio-MCP.git && cd WIX-Studio-MCP/mcp
 
 | | |
 |---|---|
-| **136 tools** | 117 editor + 16 official + 3 local analysis |
+| **141 tools** | 128 editor + 5 official + 8 local |
 | **Layout writes** | `responsiveLayout` — the only path that actually moves things |
 | **Breakpoints** | Desktop / tablet / mobile, with pin-state handling |
 | **Safety** | Every write snapshots to disk first; publishing gated by 6-check preflight |
@@ -45,10 +49,10 @@ git clone https://github.com/dae2321/WIX-Studio-MCP.git && cd WIX-Studio-MCP/mcp
 
 | 通道 | 工具数 | 能力 |
 |---|---|---|
-| **编辑器通道** | 117 | 页面、区块、组件、响应式布局、断点布局与样式、`global.css`、Velo 代码、发布 |
-| **官方通道** | 5 个通用入口及 9 个 CMS 工具及 2 个媒体工具 | CMS、商品、媒体、站点信息、Wix REST |
-| 项目检查 | 3 | HTML、断点、CMS 只读比对 |
-| **合计** | **136** | |
+| **编辑器通道** | 128 | 页面、区块、组件、响应式布局、断点布局与样式、`global.css`、Velo 代码、发布 |
+| **官方通道** | 5 个通用入口（枚举 + 调用 + 授权三项） | CMS、商品、媒体、站点信息、Wix REST |
+| 本地分析 | 8 | 项目检查、HTML 提取、截图比对、会话绑定、富文本校验 |
+| **合计** | **141** | |
 
 ### 能力一览
 
@@ -71,7 +75,8 @@ git clone https://github.com/dae2321/WIX-Studio-MCP.git && cd WIX-Studio-MCP/mcp
 
 ### 1. 前置条件
 
-- **Edge**（以远程调试模式启动，已登录 Wix 并打开 Studio 编辑器）
+- **Agent 内置浏览器（默认通道）**：在豆包内置浏览器里打开并登录 Wix Studio 编辑器
+- **Edge（可选）**：只有显式启用 Edge 通道时，才用远程调试模式启动并登录 Wix
 - **Node.js** >= 18
 
 ### 2. 安装
@@ -82,7 +87,11 @@ cd WIX-Studio-MCP/mcp
 npm install
 ```
 
-### 3. 启动浏览器
+### 3. 启动浏览器（仅 Edge 通道）
+
+默认通道是 Agent 内置浏览器，不需要额外启动浏览器：在豆包内置浏览器打开 Studio 编辑器即可。
+
+只有显式启用 Edge 通道时才执行：
 
 ```powershell
 .\start-edge.ps1
@@ -116,14 +125,27 @@ $env:WIX_EDITOR_URL = "https://<站点名>.editor.wix.com/studio/<pageId>?metaSi
 ### 5. 验证连接
 
 ```
-wix_status
+wix_browser_status
 ```
 
-返回 `loaded: true` 且 `pageCount` 大于 0，说明已连上编辑器。
+默认应返回 `mode:"embedded"`、`connected:true`、`embeddedAvailable:true`。若 `mode` 是 `edge`/`cdp` 且 `embeddedAvailable:false`，说明客户端没给内置浏览器端点：改用技能里的注入法（`references/in-app-browser-runbook.md`），或显式启用 Edge 通道。
 
 ---
 
 ## 配置
+
+### 浏览器通道
+
+默认通道是 **Agent 内置浏览器**；Edge 只在显式启用时使用。
+
+| 顺序 | 条件 | 模式 | 说明 |
+|---|---|---|---|
+| 1 | 显式 `WIX_BROWSER_MODE=edge\|cdp\|embedded` | 按指定 | 最高优先级，强制通道 |
+| 2 | 客户端提供 `WIX_EMBEDDED_CDP_URL` | `embedded` | 默认直连内置浏览器授权端点 |
+| 3 | 没有上述端点，CDP 地址为本机 9222 | `edge` | 专用 Edge，需 `startEdge:true` 或 `WIX_AUTO_EDGE=1` 才启动 |
+| 4 | 其他 | `cdp` | 使用 `WIX_CDP_URL` 指向的任意调试端点 |
+
+拿不到 `embedded` 端点时，内置浏览器仍可按技能的注入法作业（`skill/references/in-app-browser-runbook.md`），不需要启动 Edge。
 
 ### 编辑器地址
 
@@ -137,7 +159,7 @@ wix_status
 
 ### CDP 地址
 
-同理：`WIX_CDP_URL` → `cfg.cdpUrl` → `http://127.0.0.1:9222`。
+`embedded` 模式用 `WIX_EMBEDDED_CDP_URL`；其他模式按 `WIX_CDP_URL` → `cfg.cdpUrl` → `http://127.0.0.1:9222`。
 
 ### 官方 MCP 授权
 
@@ -236,7 +258,7 @@ wix_layout_restore({ backup, componentId })   # 只还原一个
 | `wix_css_plan` | 为每块生成抗位移选择器并验证唯一性 |
 | `wix_css_impact` | **写样式前先跑**：试写入 → 量测影响 → 自动还原 |
 | `wix_css_diff` | 写前预览变化块 |
-| `wix_rich_text_gap` | 富文本插空段做段间距（CSS 的 margin 会被编译器剥离） |
+| `wix_rich_text_gap` | 仅兼容无法拆分的旧内容，优先原生行距、网格 rowGap 或堆栈间距 |
 
 ### 代码
 
@@ -263,7 +285,7 @@ wix_layout_restore({ backup, componentId })   # 只还原一个
 |---|---|---|
 | 用 `#comp-xxx` 写选择器不生效 | 编译期给组件 id 加 `wixui-` 前缀 | 改用结构选择器 |
 | `margin/padding/display/width/height` 被剥离 | 编译器白名单不含布局属性 | 布局走 `responsiveLayout.update` |
-| `p + p { margin-top }` 变成空规则 | 相邻兄弟选择器被丢弃 | 用 `wix_rich_text_gap` 插空段 |
+| `p + p { margin-top }` 变成空规则 | 相邻兄弟选择器被丢弃 | 使用原生网格行距或堆栈间距 |
 | 只有 `font-size` 生效，`color` 不生效 | 被 `.rich-text__text` 的 `!important` 压过 | 提高特异性到 `span` |
 
 **唯一可靠的选择器是结构选择器**：
@@ -432,7 +454,7 @@ node skill/scripts/wixcdp.mjs shot out.png --site=<metaSiteId>
    只写前者时 `getComputedStyle(section)` 已显示新色，但画面上仍是白底（渲染层还有一个白 div）。
 2. **富文本会剥离 `gap` / `justify-content` / `flex-wrap` / `grid-template-columns` / `class` / `<style>`**
    （`font-*` / `color` / `margin` / `padding` / `background` / `border` / `display` 保留）。
-   多列布局用原生容器网格，或 `<table>`（table 不被清洗，窄屏自然压缩）。
+   多列布局使用原生容器网格与独立子组件。
 3. **移动端断点**的唯一可用组合：
    `ds.breakpoints.get(页面ref)` → `ds.variants.getPointerWithVariants` →
    `ds.responsiveLayout.unpin(ptr)` → `ds.responsiveLayout.update(ptr, data)`。
@@ -485,7 +507,7 @@ wix_workflow_run 传 siteId 和 jobId 默认只查本地状态。按授权核对
 6. wix_visual_compare 传 file、shots（actual 本地预览截图路径、route、可选 offset），render:true 限可信站点文件。参照截图尺寸离线渲染。检查差异图，外部资源未加载、滚动和字体差异均影响数值。跨站模板仅复用结构映射，不复制源站资源。
 ## 2.0.0 会话、素材和区块
 
-先用 wix_bootstrap 传 editorUrl 和 siteId 绑定本次进程。地址必须匹配。专用 Edge 未启动时可传 startEdge:true，仅本机 9222 拒绝连接时才启动已有独立配置。也可按需启用 WIX_AUTO_EDGE=1。切换进程后重新指定站点，禁止根据旧配置猜测客户目标。
+先用 wix_bootstrap 传 editorUrl 和 siteId 绑定本次进程。地址必须匹配。默认连内置浏览器授权端点；没有端点时用注入法。只有显式启用 Edge（startEdge:true 或 WIX_AUTO_EDGE=1）才会启动专用 Edge 的独立配置。切换进程后重新指定站点，禁止根据旧配置猜测客户目标。
 布局任务优先用 wix_section_configure 传 siteId、pageId、rootId，读取 stateBefore。layouts 每项含 variant 和可选 margin、padding、columns、columnGap、rowGap。四边支持 px 数值或 {type:"spx",value:90}。align 项为 id、variant、value。回传 token 和 dryRun:false 写入，按 backupId 使用 wix_native_restore。只改显式布局。保留客户正式图片、视频、联系方式、CMS 绑定；参考截图中的示例素材不能替换正式素材，除非用户明确要求。复杂富文本图片另行处理。
 页面代码路径统一为 public/pages/{pageId}.js，先备份再核对原始值并回读。写入状态不明先检查，禁止直接重放。node cli.mjs batch jobs.json 使用单一连接按顺序执行 [{name,args}]，任一失败停止，不提供跨步骤事务。仅使用审核过的任务文件。
 保存前用 wix_draft_check 传 siteId、pageId、ids 记录指纹，重开编辑器后用 checkpointId 复查。sameDocument 为 true 仅表示当前文档检查；matched 为 false 须先核实差异。WIX_REQUIRE_TARGET=1 启动时忽略旧站点配置，先用 wix_bootstrap 指定目标。

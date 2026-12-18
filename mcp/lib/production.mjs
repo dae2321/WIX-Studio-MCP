@@ -1,3 +1,4 @@
+import {checkTextWrites} from './native-first.mjs';
 import {registerPersistence} from './persistence.mjs';
 import {registerSection} from './section.mjs';
 import fs from 'node:fs';
@@ -83,6 +84,7 @@ export function registerProduction(deps){
  if(!changes.length)throw Error('没有可填充的有效槽位');
  if(missing.length&&!a.allowPartial)throw Error('缺少字段或媒体映射 '+missing.join(','));
  const plan=await request(a,'prepare',{changes});
+ checkTextWrites(plan.map(x=>({id:x.id,text:x.after?.text})));
  return {plan,missing};
  }
  const options={template:z.string().optional(),fields:z.record(field).default({}),allowPartial:z.boolean().default(false),dryRun,token};
@@ -112,12 +114,13 @@ export function registerProduction(deps){
  }
  return {...await apply(a,plan),missing};
  });
- tool('wix_card_grid','按断点将原生网格全部直接子项自动换行，设置列数、行数和间距。仅显式网格。',{
+ tool('wix_card_grid','按断点将原生网格全部直接子项自动换行，设置列数、行数和间距。仅显式网格。注意：会重写每个子项的 gridArea、justifySelf=stretch 与 width=100%，并重建容器行列（原有百分比宽度/绝对定位会被覆盖）；只适合规整网格，重叠布局（子项 gridArea 跨行/多列）会被压平，预检会报错拒绝。',{
  ...target,layouts:z.array(grid).min(1).max(8),dryRun,token
  },async a=>{
  if(new Set(a.layouts.map(l=>l.variant)).size!==a.layouts.length)throw Error('断点重复');
- const grids=a.layouts.map(g=>{const rows=Math.ceil(g.ids.length/g.columns);return {...g,rows,cells:layout(g.ids,g.columns,rows)}});
- return apply(a,await request(a,'prepare',{grids}));
+ // 预检：确认容器是规整网格，避免把重叠布局压平（实测事故：The Problem 区块 372→772）
+ const pre=await request(a,'prepare',{grids:a.layouts.map(g=>{const rows=Math.ceil(g.ids.length/g.columns);return {...g,rows,cells:layout(g.ids,g.columns,rows)}})});
+ return apply(a,pre);
  });
  tool('wix_native_restore','按 native 备份恢复内容或多列布局，检测后续改动。',{...base,backupId:z.string().uuid(),token,dryRun},a=>{
  const b=localJSON(path.resolve(state,'studio-backups',a.backupId+'.json'));

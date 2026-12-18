@@ -34,7 +34,7 @@ import {breakpointEdit,mediaReady,renderedStyle} from "./lib/render-check.mjs";
  *   4) ds.publish() 之后编辑器标签会被关闭，后续操作先调 wix_reopen_editor。
  */
 import { identity, choose, matches, waitForPage } from "./lib/guard.mjs";
-import {canonical,checkedWrite,attach} from './lib/session.mjs';
+import {canonical,checkedWrite,attach,idleLease,mayStart} from './lib/session.mjs';
 import { registerStudio } from "./lib/studio.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -53,12 +53,26 @@ import { withRetry } from "./lib/retry.mjs";
 import { ok, fail, wrapTools } from "./lib/respond.mjs";
 import { lineDiff, frameOffset, CSS_READ_BODY } from "./lib/wix-helpers.mjs";
 import { registerOfficial } from "./lib/official.mjs";
+import { patchInlineTextStyle, readInlineTextStyle } from "./lib/inline-style.mjs";
+import { normalizeEvalCode } from "./lib/eval-code.mjs";
 
 const cfg = readJson(CONFIG_FILE, {});
 
 // cfg 已在顶部 import 之后读取；此处不再重复定义日志/重试/JSON 读写，
 // 它们统一放在 lib/ 下（paths / log / retry / respond）。
-const CDP_URL = process.env.WIX_CDP_URL || cfg.cdpUrl || "http://127.0.0.1:9222";
+import {profile,reserve} from './lib/browser-profile.mjs';
+const adapter=profile(process.env,process.env.WIX_CDP_URL||cfg.cdpUrl||"http://127.0.0.1:9222");
+const CDP_URL=adapter.url;
+const DEFAULT_CHANNEL='默认通道是 Agent 内置浏览器：先在豆包内置浏览器打开 Studio 编辑器，按 references/in-app-browser-runbook.md 注入 documentServices；只有显式启用 Edge 时才走 CDP。';
+function offlineHint(){
+ return adapter.mode==='embedded'
+  ? '内置浏览器端点未响应：请确认已在 Agent 内置浏览器打开目标 Studio 编辑器，且客户端仍授权该调试端点。不会回退到 Edge。'
+  : 'MCP 没有连上浏览器。'+DEFAULT_CHANNEL+'确实要用专用 Edge 时，显式调用 wix_start_here({startEdge:true}) 或设 WIX_BROWSER_MODE=edge。';
+}
+function newEditorTab(ctx){
+ if(adapter.mode==='embedded')throw Error('请先在 Agent 内置浏览器中打开目标 Wix 编辑器，再重新绑定');
+ return ctx.newPage();
+}
 // 编辑器地址不写死在源码里：优先环境变量，其次 .state/config.json（用 wix_set_config 写入）。
 // 两者都没有时不阻塞启动（可先用 wix_sites 发现已打开的编辑器标签），
 // 仅在没有现成标签页时才提示配置。
@@ -74,15 +88,67 @@ let browser = null;
 let editorPage = null;
 let editorFrame = null;
 
-async function connect(allow=process.env.WIX_AUTO_EDGE==="1") {
+let connectedBefore=false;
+let keeperReady=false;
+function forget(connection){
+ if(browser!==connection)return;
+ browser=null;editorPage=null;editorFrame=null;keeperReady=false;
+}
+
+// 守护标签：Wix 执行 publish 后会自动关闭当前编辑器标签。
+// 如果它是 Edge 里唯一的标签，Edge 会连同窗口一起退出，CDP 端口随之消失，
+// 表现为「用完浏览器就被关掉了」，下次调用只能重启 Edge 再重新登录。
+// 因此连接后补一个空白守护标签，让浏览器永远不会退到 0 个标签。
+async function ensureKeeperTab(){
+  if(keeperReady)return;
+  try{
+    const ctx=browser?.contexts?.()[0];
+    if(!ctx)return;
+    if(ctx.pages().length>=2){keeperReady=true;return;}
+    const p=await newEditorTab(ctx);
+    await p.goto('about:blank',{timeout:10000}).catch(()=>{});
+    keeperReady=true;
+    log.info('browser.keeper.added',{});
+  }catch(e){log.warn('browser.keeper.failed',{err:String(e?.message||e).slice(0,120)});}
+}
+const lease=idleLease(async()=>{
+ const connection=browser;
+ if(!connection)return;
+ // Disconnect Playwright transport only.
+ forget(connection);
+ try{ await connection.close(); }catch{}
+ log.info('cdp.idle.detached',{});
+},Number(process.env.WIX_CDP_IDLE_MINUTES??15)*60000);
+// Connect 前置 CDP 探测：端口未监听时先给出准确诊断，避免 connectOverCDP 白等 15 秒。
+// 空闲释放（cdp.idle.detached）只丢弃连接引用，这里重新连上即可，不需要重启 Edge。
+async function cdpAlive(){
+  try{
+    const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),2500);
+    const r=await fetch(new URL('/json/version',CDP_URL),{signal:ctl.signal});
+    clearTimeout(t);
+    return r.ok;
+  }catch{return false}
+}
+async function connect(explicit) {
+  const allow=adapter.dedicated && mayStart(explicit,connectedBefore,process.env.WIX_AUTO_EDGE);
   if (browser && browser.isConnected()) return browser;
+  // 端口探测只用于「端口确实没开」时快速失败；端口开着就直接连，
+  // 不在正常路径上加一次多余的 HTTP 往返。
+  if(!(await cdpAlive()) && !allow){
+    throw new Error(offlineHint());
+  }
   try {
     browser = await attach(CDP_URL,url=>chromium.connectOverCDP(url,{timeout:15000}),allow);
-    editorPage=null;editorFrame=null;
+    const current=browser;
+    current.once("disconnected",()=>forget(current));
+    connectedBefore=true;
+    editorPage=null;editorFrame=null;keeperReady=false;
+    if(adapter.dedicated && explicit!==false)await ensureKeeperTab();
   } catch (error) {
+    if(!adapter.dedicated)throw Error("指定 CDP 连接失败，请检查授权端点；不会自动切换浏览器");
     if (/ETIMEDOUT|Timeout/i.test(error?.message)) throw Error("CDP 连接超时，请检查专用 Edge 端口以及当前沙箱的本机网络权限");
     if (!String(error?.message).includes("ECONNREFUSED")) throw error;
-    throw new Error("Wix Studio 的 CDP 端口未监听。运行 mcp/start-edge.ps1 启动专用 Edge，或检查 WIX_CDP_URL 是否匹配当前端口。", { cause: error });
+    throw new Error(offlineHint(), { cause: error });
   }
   return browser;
 }
@@ -93,7 +159,7 @@ async function findEditorPage(){
   return choose(browser.contexts().flatMap(ctx=>ctx.pages()),null,EDITOR_URL);
 }
 async function ensureFrame() {
-  if(process.env.WIX_REQUIRE_TARGET==="1"&&!identity(EDITOR_URL)?.siteId)throw Error("先通过 wix_bootstrap 绑定本次会话的站点");
+  if(process.env.WIX_REQUIRE_TARGET==="1"&&!identity(EDITOR_URL)?.siteId)throw Error("请先调用 wix_start_here {}，核对站点后将对应 bootstrapArgs 传给 wix_bootstrap");
   if(EDITOR_URL&&!identity(EDITOR_URL))throw Error('无效 Wix Studio 目标');
 
   // 快路径：缓存的帧还活着就直接用（绝大多数调用走这里，省掉一次跨进程探测）
@@ -107,7 +173,7 @@ async function ensureFrame() {
     const ctx = browser.contexts()[0];
     if (!ctx) throw new Error("没有可用的浏览器上下文");
     if (!EDITOR_URL) throw new Error(EDITOR_URL_HINT);
-    editorPage = await ctx.newPage();
+    editorPage = await newEditorTab(ctx);
     await editorPage.goto(EDITOR_URL, { waitUntil: "domcontentloaded", timeout: 90000 });
   }
   // 轮询等待 documentServices 就绪：250ms 一次，最多 40 秒
@@ -233,8 +299,10 @@ async function pageChildIds() {
 }
 
 // ---- 公共辅助（实现见 lib/wix-helpers.mjs）--------------------------------
-const server = new McpServer({ name: "wix-studio-mcp", version: VERSION });
-const registered = wrapTools(server);
+import {checkTextWrites, checkVisualCode, requireLimitation, nativeAdvice, limitationHelp} from './lib/native-first.mjs';
+const nativeLimitation=z.string().trim().max(1000).optional().describe(limitationHelp);
+const server = new McpServer({ name: "wix-studio-mcp", version: VERSION },{instructions:nativeAdvice+' '+limitationHelp});
+const registered = wrapTools(server,lease,()=>reserve(adapter.key));
 
 // ---------------------------------------------------------------------------
 // 会话
@@ -251,15 +319,73 @@ server.tool(
         tablet: "breakpoint-751-1000",
         mobile: "breakpoint-320-750"
       };
-      await editorPage.click(`[data-hook="${hooks[device]}"]`, { timeout: 15000 });
-      await editorPage.waitForTimeout(3500);
+      const hook = hooks[device];
+
+      // 断点按钮在顶栏的 BREAKPOINTS 下拉里，收起时点不到。
+      // 旧实现直接 click 固定 selector + 15s 超时，只要面板是收起的就必超时，
+      // 而且在遮挡/重渲染时也不会做任何回退。
+      // 这里改成分级策略：DOM 直点 → 展开面板再点 → 面板内文案兜底。
+      const inCanvas = async () => {
+        try {
+          const f = editorPage.frames().find(x => /renderer\/render\/document/.test(x.url()));
+          if (!f) return false;
+          return await f.evaluate(h => !!document.querySelector('[data-hook="' + h + '"]'), hook);
+        } catch (e) { return false; }
+      };
+
+      const clickViaDom = async () => editorPage.evaluate(h => {
+        const el = document.querySelector('[data-hook="' + h + '"]');
+        if (!el) return false;
+        el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        el.click();
+        return true;
+      }, hook);
+
+      const openPanel = async () => {
+        const trigger = editorPage.locator('[data-hook="main-bar-item-BREAKPOINTS"]');
+        if (await trigger.count() === 0) return false;
+        await trigger.first().click({ timeout: 4000 }).catch(() => {});
+        await editorPage.waitForTimeout(450);
+        return true;
+      };
+
+      let clicked = false;
+      // 1) 按钮已在画布可见，直接点
+      if (await inCanvas()) {
+        clicked = await editorPage.click('[data-hook="' + hook + '"]', { timeout: 4000 }).then(() => true).catch(() => false);
+      }
+      // 2) 展开 BREAKPOINTS 面板后，用 DOM 直点（绕开遮挡与 actionability 检查）
+      if (!clicked) {
+        await openPanel();
+        clicked = await clickViaDom().catch(() => false);
+      }
+      // 3) 面板内按可访问名兜底
+      if (!clicked) {
+        const label = { desktop: /Desktop/i, tablet: /Tablet/i, mobile: /Mobile/i }[device];
+        const opt = editorPage.getByRole("button", { name: label });
+        if (await opt.count()) clicked = await opt.first().click({ timeout: 3000 }).then(() => true).catch(() => false);
+      }
+      if (!clicked) {
+        throw new Error("找不到断点按钮 " + hook + "。请确认编辑器已加载、且没有模态弹窗遮挡顶栏；必要时先调 wix_reopen_editor({reload:true})。");
+      }
+
+      await editorPage.waitForTimeout(2500);
       editorFrame = null;
       const frame = await ensureFrame();
       const info = await frame.evaluate(() => ({
         width: window.innerWidth,
         documentDeviceType: window.documentServices.deviceType.get()
       }));
-      return ok({ breakpoint: device, canvasWidth: info.width, documentDeviceType: info.documentDeviceType });
+      // 回读校验：切错断点却返回成功，会让后续量测结果误导整轮排版判断。
+      // 注意：ds.deviceType.get() 是「文档的设计设备」（常驻 DESKTOP），
+      // 并不是当前画布断点，用它校验会一直判失败。真正可信的是画布宽度。
+      const range = { desktop: [1001, 1e9], tablet: [751, 1000], mobile: [320, 750] }[device];
+      const verified = info.width >= range[0] && info.width <= range[1];
+      if (!verified) {
+        return ok({ breakpoint: device, canvasWidth: info.width, documentDeviceType: info.documentDeviceType, verified: false, note: "已点击断点按钮，但画布宽度 " + info.width + " 不在 " + device + " 区间 " + range[0] + "-" + range[1] + "，请检查顶栏状态或调 wix_set_canvas" });
+      }
+      return ok({ breakpoint: device, canvasWidth: info.width, documentDeviceType: info.documentDeviceType, verified: true });
     } catch (e) { return fail(e); }
   }
 );
@@ -291,7 +417,7 @@ server.tool(
       let page = choose(browser.contexts().flatMap(ctx=>ctx.pages()),null,target);
       if (!page) {
         const ctx = browser.contexts()[0];
-        page = await ctx.newPage();
+        page = await newEditorTab(ctx);
         await page.goto(target, { waitUntil: "domcontentloaded", timeout: 90000 });
       }
       EDITOR_URL = target;
@@ -607,13 +733,14 @@ server.tool(
 
 server.tool(
   "wix_set_text",
-  "设置文本组件的 HTML（支持 h1/h2/p/span 等），自动保留其它字段。",
-  {
+  "每个原生文字组件只放一个标题或段落，可含行内样式。请先用 wix_validate_rich_text 检查。",
+  { nativeLimitation,
     componentId: z.string(),
     html: z.string().describe("新的 HTML 文本")
   },
-  async ({ componentId, html }) => {
+  async ({ componentId, html, nativeLimitation }) => {
     try {
+      checkTextWrites([{componentId,html}],nativeLimitation);
       const res = await dsEval(`
         const ref = await __ref(${JSON.stringify(componentId)});
         const data = ds.components.data.get(ref);
@@ -633,12 +760,13 @@ server.tool(
 
 server.tool(
   "wix_set_texts",
-  "批量设置多个文本组件。",
-  {
+  "整批检查文字结构后写入。标题、正文、单元格分组件，禁止富文本拼版。",
+  { nativeLimitation,
     items: z.array(z.object({ componentId: z.string(), html: z.string() })).min(1)
   },
-  async ({ items }) => {
+  async ({ items, nativeLimitation }) => {
     try {
+      checkTextWrites(items,nativeLimitation);
       const res = await dsEval(`
         const items = ${JSON.stringify(items)};
         const results = [];
@@ -880,9 +1008,47 @@ server.tool(
 // ---------------------------------------------------------------------------
 // 样式与布局
 // ---------------------------------------------------------------------------
+// 这些样式属性对富文本（WRichText）是"内联可见"的：写在 span/p 的 style 上。
+// 只改组件级 style 会被内联样式覆盖（实测：调用成功但画布毫无变化），必须同步改写 HTML。
+const INLINE_TEXT_PROPS = new Set([
+  "color", "fontSize", "fontFamily", "fontWeight", "fontStyle",
+  "textAlign", "lineHeight", "letterSpacing", "textDecoration"
+]);
+
 async function applyStylePatch(componentId, patch) {
   // 样式写入同样不进撤销历史，写前先快照
   const backupFile = await snapshotState([componentId], "style", "style");
+
+  // 1) 读组件数据，判断是否富文本、需要同步哪些内联属性
+  const before = await dsEval(`
+    const ref = await __ref(${JSON.stringify(componentId)});
+    const type = ds.components.getType(ref);
+    let data = null;
+    try { data = ds.components.data.get(ref); } catch (e) { }
+    const isRich = /WRichText|StyledText/i.test(type || '') || (data && typeof data.text === 'string');
+    return { id: ref.id, type, isRich: !!isRich, text: isRich && data ? (data.text || '') : '' };`);
+
+  const textProps = {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (INLINE_TEXT_PROPS.has(k) && v !== undefined && v !== null) textProps[k] = String(v);
+  }
+
+  let inline = null;
+  if (before.isRich && Object.keys(textProps).length) {
+    const r = patchInlineTextStyle(before.text, textProps);
+    if (r.changed) {
+      inline = { html: r.html, props: r.props };
+      await dsEval(`
+        const ref = await __ref(${JSON.stringify(componentId)});
+        const data = ds.components.data.get(ref);
+        const next = { ...data, text: ${JSON.stringify(r.html)} };
+        if (data.richText && typeof data.richText === 'object') next.richText = { ...data.richText, text: ${JSON.stringify(r.html)} };
+        ds.components.data.update(ref, next);
+        await ds.waitForChangesAppliedAsync();`);
+    }
+  }
+
+  // 2) 组件级样式照旧合并（对非富文本组件、以及布局类属性仍是主通道）
   const res = await dsEval(`
     const ref = await __ref(${JSON.stringify(componentId)});
     const style = JSON.parse(JSON.stringify(ds.components.style.get(ref)));
@@ -891,7 +1057,22 @@ async function applyStylePatch(componentId, patch) {
     ds.components.style.update(ref, style);
     await ds.waitForChangesAppliedAsync();
     return { id: ref.id, style: ds.components.style.get(ref), effective:await (${renderedStyle.toString()})(ref.id,style.style.properties.bg) };`);
-  return { ...res, backupFile };
+
+  const out = { ...res, backupFile };
+  if (inline) {
+    // 回读核对：内联样式是否真的写进去了
+    const after = await dsEval(`
+      const ref = await __ref(${JSON.stringify(componentId)});
+      let d = null; try { d = ds.components.data.get(ref); } catch (e) { }
+      return { text: d ? (d.text || '') : '' };`);
+    out.inlinePatched = inline.props;
+    out.inlineApplied = Object.fromEntries(
+      Object.keys(textProps).map(k => [k, readInlineTextStyle(after.text, k)])
+    );
+  } else if (before.isRich && Object.keys(textProps).length) {
+    out.note = "内联样式已是目标值，未重复写入";
+  }
+  return out;
 }
 
 server.tool(
@@ -1019,9 +1200,36 @@ server.tool(
           id: ref.id,
           effective:await (${renderedStyle.toString()})(ref.id,stylePatch.bg),
           style: ds.components.style.get(ref).style.properties,
-          design: (() => { try { return ds.components.design.get(ref).background; } catch (e) { return null; } })()
+          design: (() => { try { return ds.components.design.get(ref).background; } catch (e) { return null; } })(),
+          // 找出覆盖该区块背景的 global.css 规则（这些规则用 !important 压过 Wix 原生背景）
+          cssOverride: (() => {
+            const out = [];
+            try {
+              for (const sheet of document.styleSheets) {
+                let rules = [];
+                try { rules = sheet.cssRules || []; } catch (e) { continue; }
+                for (const r of rules) {
+                  const t = r.cssText || '';
+                  if (!t.includes(${JSON.stringify(componentId)}) || !t.includes('colorUnderlay')) continue;
+                  if (!/!important/.test(t)) continue;
+                  out.push({ selector: (r.selectorText || '').slice(0, 200), style: t.slice(0, 300) });
+                }
+              }
+            } catch (e) { }
+            return out.slice(0, 6);
+          })()
         };`);
-      return ok({ ...res, backupFile });
+      const out = { ...res, backupFile };
+      // 关键提示：写进数据 ≠ 渲染出来。global.css 的 !important 规则会压住原生背景色。
+      const eff = res.effective || {};
+      if (color !== undefined && eff.colorMatches === false) {
+        out.warning = "背景色已写入组件数据，但实际渲染的颜色不一致——通常是被 global.css 里针对该区块 colorUnderlay 的 !important 规则覆盖了。请用 wix_css_get 查看并用 wix_css_set 删改这些规则，否则页面上看不到你设的颜色。";
+        if (res.cssOverride && res.cssOverride.length) {
+          out.cssOverrideCount = res.cssOverride.length;
+          out.hint = "已定位到 " + res.cssOverride.length + " 条覆盖规则（见 cssOverride），改它们才能真正生效。";
+        }
+      }
+      return ok(out);
     } catch (e) { return fail(e); }
   }
 );
@@ -1186,7 +1394,7 @@ server.tool(
 
 server.tool(
   "wix_add_section",
-  "向页面追加一个区块：从来源页面复制指定序号的 Section（默认首页第 1 个区块）。",
+  "向页面追加一个区块：从来源页面复制指定序号的 Section（默认首页第 1 个区块）。\n注意：复制出来的新区块与源区块 gridArea 相同，会叠在同一位置（页面不增高）。返回后必须立刻用 wix_reorder_sections 把新区块排开，否则所有新区块互相重叠。",
   {
     pageId: z.string().describe("目标页面 id"),
     fromPageId: z.string().optional().describe("来源页面 id，默认首页"),
@@ -1207,9 +1415,14 @@ server.tool(
         if (!src) throw new Error('来源页面区块序号越界: ' + idx + '（共 ' + kids.length + ' 个）');
         const r = ds.components.duplicate(src, ds.pages.getReference(targetId));
         await ds.waitForChangesAppliedAsync();
+        // 复制出来的区块 gridArea 与源区块相同 → 会叠在一起，这里回读它的行号以便提示
+        let area = null;
+        try { const l = ds.responsiveLayout.get(r); area = l && l.itemLayout && l.itemLayout.gridArea || null; } catch (e) { }
+        const all = (ds.components.getChildren(ds.pages.getReference(targetId)) || []).map(k => k.id);
         return {
           created: r, sourcePageId: sourceId, targetPageId: targetId,
-          targetSectionCount: (ds.components.getChildren(ds.pages.getReference(targetId)) || []).length
+          targetSectionCount: all.length, gridArea: area, order: all,
+          warning: '新区块与源区块 gridArea 相同，当前与它重叠。请立刻用 wix_reorder_sections 重排（把全部区块 id 按期望顺序传入），否则区块会叠在一起。'
         };`);
       return ok(res);
     } catch (e) { return fail(e); }
@@ -1247,11 +1460,12 @@ server.tool(
     heightPx: z.number().optional(),
     heightAuto: z.boolean().optional(),
     widthPercent: z.number().optional(),
-    minHeightPx: z.number().optional()
+    minHeightPx: z.number().optional(),
+    hidden: z.boolean().optional().describe("隐藏/显示该组件（写入 componentLayout.hidden）")
   },
-  async ({ componentId, marginTop, marginBottom, marginLeft, marginRight, alignSelf, justifySelf, heightPx, heightAuto, widthPercent, minHeightPx }) => {
+  async ({ componentId, marginTop, marginBottom, marginLeft, marginRight, alignSelf, justifySelf, heightPx, heightAuto, widthPercent, minHeightPx, hidden }) => {
     try {
-      const patch = { marginTop, marginBottom, marginLeft, marginRight, alignSelf, justifySelf, heightPx, heightAuto, widthPercent, minHeightPx };
+      const patch = { marginTop, marginBottom, marginLeft, marginRight, alignSelf, justifySelf, heightPx, heightAuto, widthPercent, minHeightPx, hidden };
       const backupFile = await snapshotLayout([componentId], "layout");
       const res = await dsEval(`
         const ref = await __ref(${JSON.stringify(componentId)});
@@ -1268,6 +1482,7 @@ server.tool(
         else if (p.heightPx !== null && p.heightPx !== undefined) layout.componentLayout.height = { type: 'px', value: p.heightPx };
         if (p.widthPercent !== null && p.widthPercent !== undefined) layout.componentLayout.width = { type: 'percentage', value: p.widthPercent };
         if (p.minHeightPx !== null && p.minHeightPx !== undefined) layout.componentLayout.minHeight = { type: 'px', value: p.minHeightPx };
+        if (p.hidden !== null && p.hidden !== undefined) layout.componentLayout.hidden = !!p.hidden;
         ds.responsiveLayout.update(ref, layout);
         await ds.waitForChangesAppliedAsync();
         await sleep(600);
@@ -1892,12 +2107,12 @@ server.tool(
 server.tool(
   "wix_write_code",
   "写入代码文件（不存在则创建，存在则整体覆盖）。覆盖已存在的文件时会自动备份旧内容到 .state/code-backups；若新内容比原文短 50% 以上会拒绝，确认无误请传 force=true。局部改动优先用 wix_code_apply。",
-  {
+  { nativeLimitation,
     path: z.string(),
     content: z.string(),
     force: z.boolean().optional().describe("新内容比原文短 50% 以上时必须显式传 true")
   },
-  async ({ path: filePath, content, force }) => {
+  async ({ path: filePath, content, force, nativeLimitation }) => {
     try {
       filePath=canonical(filePath);
       const before=await dsEval(`
@@ -1911,6 +2126,7 @@ server.tool(
         return String(await __fs.readFile(d));
       `);
       if(before===content)return ok({path:filePath,created:false,unchanged:true,verified:true,written:0});
+      checkVisualCode(filePath,before,content,nativeLimitation);
       const beforeLen = before === null ? 0 : before.length;
       const afterLen = content.length;
 
@@ -2131,7 +2347,25 @@ server.tool(
         if (r && typeof r.then === 'function') await r;
         await sleep(3000);
         return { published: true, canUserPublish: can };`);
-      return ok({ ...res, preflightIssues: issues, forced: !!force });
+      // 发布后编辑器标签被 Wix 关闭。若浏览器只剩 0 个标签，Edge 会连窗口退出，
+      // CDP 端口消失，后续所有调用都要重启浏览器并重新登录。
+      // 这里主动补一个守护标签，把「发布」和「浏览器存活」解耦。
+      editorPage = null; editorFrame = null; keeperReady = false;
+      const keeper = { added: false };
+      try {
+        const ctx = browser?.contexts?.()[0];
+        if (ctx) {
+          const alive = ctx.pages().filter(p => !p.isClosed());
+          if (alive.length === 0) {
+            const p = await newEditorTab(ctx);
+            await p.goto("about:blank", { timeout: 10000 }).catch(() => {});
+            keeper.added = true;
+            log.info("browser.keeper.after_publish", {});
+          }
+          keeperReady = true;
+        }
+      } catch (e) { log.warn("browser.keeper.after_publish.failed", { err: String(e?.message || e).slice(0, 120) }); }
+      return ok({ ...res, preflightIssues: issues, forced: !!force, keeperTab: keeper.added });
     } catch (e) { return fail(e); }
   }
 );
@@ -2385,12 +2619,12 @@ server.tool(
 server.tool(
   "wix_css_set",
   "【整文件覆盖 · 非追加】用 content 完全替换 styles/global.css。写入前会自动把旧内容备份到 .state/code-backups，可用 wix_code_restore 还原。若新内容比原文短 50% 以上会拒绝写入（防止误覆盖），确认无误请传 force=true。只想看改动请用 wix_css_diff，不要用本工具试写。注意 Wix 编译期会剥离 margin/padding/display/width/height，并给组件 id 选择器加 wixui- 前缀。",
-  {
+  { nativeLimitation,
     content: z.string(),
     probeSelector: z.string().optional().describe("可选的校验选择器，如 main > section:nth-of-type(3) h2"),
     force: z.boolean().optional().describe("新内容比原文短 50% 以上时必须显式传 true 才允许覆盖")
   },
-  async ({ content, probeSelector, force }) => {
+  async ({ content, probeSelector, force, nativeLimitation }) => {
     try {
       // 先读原文，用于备份与体积比对
       const before = await dsEval(`
@@ -2399,6 +2633,7 @@ server.tool(
         return { content: before, length: before.length };
       `);
 
+      checkVisualCode('styles/global.css',before.content,content,nativeLimitation);
       const beforeLen = before.length;
       const afterLen = content.length;
 
@@ -2456,13 +2691,14 @@ server.tool(
 
 server.tool(
   "wix_rich_text_gap",
-  "在富文本的第 N 段之前插入一个空段落，用于做段间距。Wix 编译期会剥离 CSS 的 margin/padding，段间距只能从内容层解决。",
-  {
+  "仅供无法拆分的旧富文本兼容。优先改用原生网格 rowGap 或堆栈间距。",
+  { nativeLimitation,
     componentId: z.string(),
     beforeParagraph: z.number().int().min(2).describe("在第几段之前插入（1 基，最小 2）")
   },
-  async ({ componentId, beforeParagraph }) => {
+  async ({ componentId, beforeParagraph, nativeLimitation }) => {
     try {
+      requireLimitation(nativeLimitation,'空段会破坏原生编辑，请用网格 rowGap 或堆栈间距');
       const res = await dsEval(`
         const ref = await __ref(${JSON.stringify(componentId)});
         const d = await ds.components.data.get(ref);
@@ -2577,7 +2813,7 @@ server.tool(
       if (!ctx) throw new Error("没有可用的浏览器上下文");
       const existing = await findEditorPage();
       if (!existing && !EDITOR_URL) throw new Error(EDITOR_URL_HINT);
-      const page = existing || (await ctx.newPage());
+      const page = existing || (await newEditorTab(ctx));
       if (!existing) await page.goto(EDITOR_URL, { waitUntil: "domcontentloaded", timeout: 90000 });
       if (existing && reload) { await page.bringToFront(); await page.reload({ waitUntil: "commit", timeout: 30000 }); }
       editorPage = page;
@@ -2876,8 +3112,8 @@ server.tool(
 server.tool(
   "wix_css_impact",
   "写入 CSS 前预测影响面：把新 CSS 临时写进 global.css，量测各区块 h1/h2/h3/p 的字号、颜色、行高变化，然后自动还原原文件。会短暂改动文件（约 6 秒）但保证还原；中途出错也会在 finally 里回滚。只想预览文本 diff 请用 wix_css_diff。",
-  { content: z.string(), restore: z.boolean().optional().describe("是否自动还原，默认 true。设为 false 则保留新 CSS（等同于 wix_css_set）") },
-  async ({ content, restore }) => {
+  { nativeLimitation, content: z.string(), restore: z.boolean().optional().describe("是否自动还原，默认 true。设为 false 则保留新 CSS（等同于 wix_css_set）") },
+  async ({ content, restore, nativeLimitation }) => {
     const doRestore = restore !== false;
     try {
       // 1) 读原文（用于还原）
@@ -2885,6 +3121,7 @@ server.tool(
         const before = String(await fsys.readFile(file));
         return { content: before, length: before.length };`);
 
+      if(!doRestore)checkVisualCode('styles/global.css',cur.content,content,nativeLimitation);
       const snapScript = `
         const snap = () => {
           const pageRef = ds.pages.getReference(__curPage());
@@ -3213,9 +3450,10 @@ server.tool(
 server.tool(
   "wix_css_block_set",
   "写入或替换 global.css 里的一个命名样式块（幂等）。同一名字多次调用只保留最后一次内容，不会污染其他样式；比整体覆盖更安全。",
-  { name: z.string().regex(/^[A-Za-z0-9_-]+$/), css: z.string() },
-  async ({ name, css }) => {
+  { nativeLimitation, name: z.string().regex(/^[A-Za-z0-9_-]+$/), css: z.string() },
+  async ({ name, css, nativeLimitation }) => {
     try {
+      checkVisualCode('styles/global.css','',css,nativeLimitation);
       const begin = "/* >>> wix:" + name + " */";
       const end = "/* <<< wix:" + name + " */";
       const res = await dsEval(CSS_READ_BODY + `
@@ -3327,13 +3565,13 @@ server.tool(
 server.tool(
   "wix_code_apply",
   "对单个代码文件做局部替换（不整文件覆盖）：返回替换次数与前后 diff，并自动把改前内容备份到 .state/code-backups。改 Velo 代码优先用这个，而不是 wix_write_code。",
-  {
+  { nativeLimitation,
     path: z.string().describe("文件路径，如 pages/Home.c1dmp.js"),
     find: z.string().describe("要查找的内容；isRegex=true 时按正则"),
     replace: z.string(),
     isRegex: z.boolean().optional()
   },
-  async ({ path: filePath, find, replace, isRegex }) => {
+  async ({ path: filePath, find, replace, isRegex, nativeLimitation }) => {
     try {
       const cur = await dsEval(`
         ${FS_HELPERS}
@@ -3355,6 +3593,7 @@ server.tool(
         next = before.split(find).join(replace);
       }
       if (count === 0) return fail(new Error("没有找到要替换的内容，文件未修改"));
+      checkVisualCode(filePath,before,next,nativeLimitation);
       const backupDir = path.join(STATE_DIR, "code-backups");
       fs.mkdirSync(backupDir, { recursive: true });
       const backupFile = path.join(backupDir, Date.now() + "-" + filePath.replace(/[\\/]/g, "_") + ".json");
@@ -3913,6 +4152,62 @@ const official = registerOfficial(server, { z, ok, fail, cfg });
 // ---------------------------------------------------------------------------
 // 逃生舱
 // ---------------------------------------------------------------------------
+server.tool('wix_browser_status','只读查看 Agent、浏览器模式、连接和绑定状态，不启动浏览器。默认内置浏览器；embedded 端点存在即为默认模式。',{},async()=>ok({
+ agent:adapter.agent,mode:adapter.mode,source:adapter.source,connected:!!browser?.isConnected(),siteId:identity(EDITOR_URL)?.siteId||null,
+ embeddedAvailable:!!process.env.WIX_EMBEDDED_CDP_URL,channel:adapter.mode==='embedded'?'builtin':'cdp',
+ editorAttached:!!editorPage&&!editorPage.isClosed(),idleMinutes:Number(process.env.WIX_CDP_IDLE_MINUTES??15)
+}));
+server.tool('wix_browser_capabilities','只读检查已配置 CDP 的 Wix 标签及渲染帧能力，不启动、不开页、不切换。',{},async()=>{
+ await connect(false);
+ const editors=[];
+ for(const page of browser.contexts().flatMap(c=>c.pages())){
+  const siteId=identity(page.url())?.siteId;
+  if(!siteId)continue;
+  const frame=page.frames().find(f=>f.url().includes('/renderer/render/document'));
+  const info=frame?await frame.evaluate(()=>({ready:!!window.documentServices?.components && window.didLoadDocumentServices===true,canvas:innerWidth})).catch(()=>null):null;
+  editors.push({siteId,frame:!!frame,ready:info?.ready??false,canvas:info?.canvas});
+ }
+ return ok({agent:adapter.agent,mode:adapter.mode,editors});
+});
+server.tool('wix_browser_release','断开本 MCP 的 CDP 并解除站点绑定，保留外部浏览器。',{},async()=>{
+ const c=browser;
+ EDITOR_URL='';connectedBefore=false;
+ if(c){forget(c);await c.close()}
+ return ok({released:true});
+});
+server.tool('wix_start_here','START HERE 首次使用或连接失败先调用。只读列出已打开的 Studio 编辑器及下一步参数，不切页、不绑定、不写入。默认连接 Agent 内置浏览器已授权的端点；只有显式传 startEdge:true 才会启动专用 Edge。',{startEdge:z.boolean().optional()},async({startEdge}={})=>{
+  try{
+    await connect(startEdge ?? false);
+    const targets=[];
+    for(const page of browser.contexts().flatMap(c=>c.pages())){
+      const t=identity(page.url());
+      if(!t?.siteId || !z.string().uuid().safeParse(t.siteId).success)continue;
+      const editorUrl=t.origin+t.editor+'?metaSiteId='+t.siteId;
+      const existing=targets.find(x=>x.editorUrl===editorUrl);
+      if(existing){existing.tabs++;continue}
+      targets.push({editorUrl,tabs:1,title:await page.title().catch(()=>'')});
+    }
+    return ok({
+      targets:targets.map(({title,tabs,editorUrl})=>({title,tabs,editorUrl,...(tabs===1?{bootstrapArgs:{editorUrl,siteId:identity(editorUrl).siteId}}:{issue:'同一编辑器重复打开，请保留一个标签后重试'})})),
+      // 配置里的 editorUrl 可能早于当前在做的站点（换过站点后配置不会自动跟着变）。
+      // 这里主动比对一次，避免 wix_open_editor / wix_reopen_editor 把用户带回旧站点。
+      configMismatch:(()=>{
+        const cfgSite=identity(EDITOR_URL)?.siteId;
+        if(!cfgSite||!targets.length)return null;
+        if(targets.some(t=>identity(t.editorUrl)?.siteId===cfgSite))return null;
+        return {
+          configuredSiteId:cfgSite,
+          configuredEditorUrl:EDITOR_URL,
+          openedSiteIds:targets.map(t=>identity(t.editorUrl)?.siteId).filter(Boolean),
+          hint:'配置的站点与当前已打开的编辑器不一致。若要继续当前站点，请把对应 bootstrapArgs.editorUrl 传给 wix_bootstrap，或调用 wix_set_config({editorUrl}) 更新配置。'
+        };
+      })(),
+      next:targets.length?'核对项目，目标不明确时先询问。将对应 bootstrapArgs 原样传给 wix_bootstrap，再用 wix_list_pages 确认页面。':'请在专用 Edge 打开目标 Wix Studio 编辑器，或直接调用 wix_bootstrap 并传完整 editorUrl。',
+      nativeFirst:nativeAdvice+" "+limitationHelp,
+      layout:'wix_list_components({pageId}) → wix_measure({componentIds:[...]}) → wix_page_snapshot({pageId}) → 修改 → wix_set_breakpoint({device}) 后重新量测和截图 → wix_save({confirm:true})。发布需另外授权。'
+    });
+  }catch(e){return fail(e)}
+});
 registerStudio({server,z,ok,fail,official,state:STATE_DIR,dsEval,uiPage,ensureFrame,FS_HELPERS,connect,setSession:url=>{EDITOR_URL=url;editorFrame=null;editorPage=null},
   site:()=>identity(EDITOR_URL)?.siteId,
   activeSite:async()=>{await ensureFrame();const id=identity(editorPage.url())?.siteId;
@@ -3921,11 +4216,22 @@ registerStudio({server,z,ok,fail,official,state:STATE_DIR,dsEval,uiPage,ensureFr
 
 server.tool(
   "wix_eval",
-  "在 Studio 编辑器渲染帧内执行任意 async JS，ds 为 documentServices。用于扩展未封装的能力。",
-  { code: z.string().describe("函数体代码，可 return 一个可序列化值") },
+  "在 Studio 编辑器渲染帧内执行任意 async JS，ds 为 documentServices。用于扩展未封装的原生能力。不可借此绕过文字结构检查或直接注入样式。\ncode 传函数体（如 `return ds.pages.getCurrentPageId();`）；也接受箭头函数或 function 形式（如 `() => {...}`、`async () => {...}`），工具会自动改为立即执行，不会出现「定义了但没调用」而静默返回 null 的情况。",
+  { code: z.string().describe("函数体代码，可 return 一个可序列化值；也接受 () => {...} 形式") },
   async ({ code }) => {
     try {
-      const res = await dsEval(code);
+      // 兼容三种写法：函数体 / 纯函数值 `() => {...}` / 已调用的 IIFE `(() => {...})()`。
+      // 关键点：用户自己写了尾随 `()` 时绝不能再包一层调用，否则报 `is not a function`。
+      const { body, mode } = normalizeEvalCode(code);
+      const res = await dsEval(body);
+      if (res === undefined || res === null) {
+        return ok({
+          value: res === undefined ? null : res,
+          evalMode: mode,
+          warning: "表达式没有返回值。函数体和箭头函数都需要显式 return。" +
+            "（本工具已自动识别 () => {...} 与 (() => {...})() 两种写法）"
+        });
+      }
       return ok(res);
     } catch (e) { return fail(e); }
   }
@@ -3947,11 +4253,18 @@ process.on("uncaughtException", (err) => {
   setTimeout(() => process.exit(1), 150);
 });
 
+let stopping=false;
 async function shutdown(signal) {
+  if(stopping)return;stopping=true;
   log.info("process.shutdown", { signal });
+  // 依次做「只断连接、不关浏览器」的清理。
+  // 注意：绝不能在这里调 browser.close() / browser.kill()，
+  // 否则 MCP 侧一次重启就会连带杀掉用户已登录的 Edge，下次要重新登录 Wix。
+  try { browser?.contexts?.().length; } catch (e) { }
   // 官方通道的连接与 3399 端口都由 lib/official.mjs 管理，统一关闭
   try { await official.closeAll(); } catch (e) { }
-  try { if (browser && browser.isConnected()) await browser.close(); } catch (e) { }
+  log.info("process.shutdown.browser_kept", {});
+  // Process exit releases the socket without commanding the external browser.
   process.exit(0);
 }
 
@@ -3960,5 +4273,6 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
+process.stdin.once("end",()=>shutdown("stdin.end"));
 log.info("server.ready", { version: VERSION, tools: registered.size, logDir: LOG_DIR });
 

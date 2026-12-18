@@ -23,8 +23,10 @@
 
 ## 连接架构
 
-- 本技能通过本机 `browser-use` 桥（`browser-mcp.exe`）连接用户已登录的 Edge。
-- 校验：`node scripts/wixctl.mjs list` 应返回 `Microsoft Edge family=edge` 与相关标签页。
+- **默认通道：Agent 内置浏览器。** 用 `omni_device_use` + 主世界注入读写 `documentServices`，见 `references/in-app-browser-runbook.md`。
+- **MCP 通道：** 客户端授权 `WIX_EMBEDDED_CDP_URL` 时直连内置浏览器（默认优先）；显式 `WIX_BROWSER_MODE=edge` 时才走专用 Edge 的 CDP 9222。
+- **Edge 脚本通道：** `scripts/wixctl.mjs` 通过本机 `browser-use` 桥（`browser-mcp.exe`）连接用户已登录的 Edge，仅在显式启用 Edge 时使用。
+- 校验：`node scripts/wixctl.mjs list` 应返回 `Microsoft Edge family=edge` 与相关标签页（Edge 通道）。
 - 桥路径可用 `WIX_BRIDGE_EXE` 覆盖，默认：
   `%USERPROFILE%\.workbuddy\native-runtimes\browser-use\browser-use\bin\browser-mcp.exe`
 - 不使用 Playwright 自建浏览器：会进入 Wix 登录页，既打断用户会话，也无法复用登录态。

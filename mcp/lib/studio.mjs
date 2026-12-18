@@ -1,3 +1,5 @@
+import {checkTextWrites,textStructure,nativeAdvice,limitationHelp,compareTextState} from './native-first.mjs';
+import {createHash} from 'node:crypto';
 import {registerProduction} from './production.mjs';
 import {registerWorkflow,gridPlan} from './workflow.mjs';
 import {registerLibrary} from './library.mjs';
@@ -41,18 +43,52 @@ export function registerStudio({server,z,ok,fail,official,state,site,dsEval,uiPa
       return {...await execute('apply',{pageId:a.pageId,plan}),backupId};
     }catch(e){throw Error(e.message+'；备份 '+backupId)}
   }
-  tool('wix_bootstrap','检查并连接指定 Studio，startEdge:true 时允许启动已有本机专用 Edge。',{editorUrl:z.string().url().optional(),startEdge:z.boolean().default(false),siteId:z.string().uuid()},async a=>{
-    if(a.editorUrl){if(identity(a.editorUrl)?.siteId!==a.siteId)throw Error('目标地址与站点不符');setSession(a.editorUrl)}
-    if(site()!==a.siteId)throw Error('请先配置对应编辑器地址');
+  tool('wix_bootstrap','连接指定 Studio。优先传完整 editorUrl，自动读取 metaSiteId。没有地址先调 wix_start_here。startEdge:true 允许启动专用 Edge。',{editorUrl:z.string().url().optional(),startEdge:z.boolean().optional(),siteId:z.string().uuid().optional()},async a=>{
+    if(a.editorUrl){
+      const target=identity(a.editorUrl);
+      if(!target)throw Error('需要 https://站点子域名.editor.wix.com/studio/编辑器ID?metaSiteId=站点ID，调用 wix_start_here 获取地址');
+      if(!z.string().uuid().safeParse(target.siteId).success)throw Error('地址缺少有效的 metaSiteId，请使用 wix_start_here 返回的 bootstrapArgs');
+      if(a.siteId && target.siteId!==a.siteId)throw Error('siteId 必须与 URL 查询参数 metaSiteId 一致，不能填 /studio/ 后的编辑器 ID。请核对目标后重试');
+      a={...a,siteId:target.siteId};
+      setSession(a.editorUrl)
+    }
+    if(!a.siteId)throw Error('请传完整 editorUrl 或调用 wix_start_here 获取 bootstrapArgs');
+    if(site()!==a.siteId)throw Error('仅凭 siteId 无法定位未绑定站点，请调用 wix_start_here 获取 bootstrapArgs 或提供完整 editorUrl');
     await connect(a.startEdge);
     if(await activeSite()!==a.siteId)throw Error('编辑器目标错误');
-    return {siteId:a.siteId,...await dsEval('return {pageId:ds.pages.getCurrentPageId(),ready:!!ds.components,code:!!ds.wixCode?.fileSystem}')};
+    return {nativeFirst:nativeAdvice,siteId:a.siteId,...await dsEval('return {pageId:ds.pages.getCurrentPageId(),ready:!!ds.components,code:!!ds.wixCode?.fileSystem}')};
   });
   tool('wix_environment_probe','检查当前站点、页面、代码和组件接口，不写入。',{},async()=>({
     siteId:await activeSite(),...await dsEval('return {pageId:ds.pages.getCurrentPageId(),code:ds.wixCode?.isProvisioned?.()??false,components:typeof ds.components?.duplicate==="function",layout:typeof ds.responsiveLayout?.update==="function",breakpoints:typeof ds.breakpoints?.get==="function",canvas:innerWidth}')
   }));
-  tool('wix_validate_rich_text','本地检查 Wix 易过滤样式、空链接及固定宽度。',{html:z.string()},a=>({issues:validateRichText(a.html)}));
-  tool('wix_page_audit','检查当前画布溢出、文字重叠、图片、链接、断点重复网格及缺失文案。',{...page,expected:z.array(z.string()).optional()},a=>execute('inspect',a));
+  // Store no copy in the result or on disk. The caller controls the native edit.
+  const baselines=new Map();
+  async function textState(a){
+    const siteId=await activeSite(),state=await execute('textState',{pageId:a.pageId});
+    if(siteId!==await activeSite())throw Error('站点已变化');
+    const risks=[];
+    for(const item of state.items){
+      const {html}=item,info=textStructure(html);
+      delete item.html;
+      item.htmlHash=createHash('sha256').update(html).digest('hex');
+      if(!info.nativeReady)risks.push({id:item.id,visible:item.visible,blocks:info.blocks,issues:info.issues});
+    }
+    return {...state,siteId,pageId:a.pageId,risks};
+  }
+  tool('wix_text_edit_check','只读。先传 pageId 采集文字和图文位置，实际进入并退出原生文字编辑后在同进程传 pageId 和 baselineId 比对。不代替实际编辑操作。',{...page,baselineId:z.string().uuid().optional()},async a=>{
+    const now=await textState(a);
+    const report={width:now.width,measured:now.items.length,risks:now.risks};
+    if(a.baselineId){
+      const before=baselines.get(a.baselineId);
+      if(!before)throw Error('基线已过期或进程已重启，重新采集');
+      return {...report,...compareTextState(before,now)};
+    }
+    if(baselines.size>=16)baselines.delete(baselines.keys().next().value);
+    const baselineId=randomUUID();baselines.set(baselineId,now);
+    return {...report,baselineId,next:'原生编辑文字，不改内容，退出并等动画结束，使用相同 pageId 和 baselineId 回读。'};
+  });
+  tool('wix_validate_rich_text','离线检查原生编辑稳定性、混排、易过滤样式、空链接及固定宽度。',{html:z.string()},a=>({...textStructure(a.html),issues:validateRichText(a.html),advice:nativeAdvice}));
+  tool('wix_page_audit','检查当前画布溢出、文字重叠、图片、链接、断点重复网格及缺失文案。',{...page,expected:z.array(z.string()).optional()},async a=>({...await execute('inspect',a),textEditRisks:(await textState(a)).risks}));
   tool('wix_page_snapshot','备份当前页面组件数据和各断点布局，供人工比对。',{...page,ids:z.array(id).optional()},async a=>{
     const siteId=await activeSite(),rows=await execute('snapshot',a);
     return {snapshotId:save(siteId,a.pageId,'page',rows),components:rows.length};
@@ -64,10 +100,14 @@ export function registerStudio({server,z,ok,fail,official,state,site,dsEval,uiPa
     const snapshotId=save(siteId,a.pageId,'parent',await execute('snapshot',{pageId:a.pageId,ids:a.expectedChildren}));
     try{return {...await execute('clone',a),snapshotId}}catch(e){throw Error(e.message+'；父容器快照 '+snapshotId)}
   });
-  tool('wix_batch_rich_text','批量设置富文本与按序对应的 PageLink 或 HTTPS 链接。预检后备份，回读失败尝试恢复。',{...page,dryRun,changes:z.array(z.object({id,text:z.string().optional(),links:z.array(z.union([z.object({pageId:id}).strict(),z.object({url:z.string().url()}).strict()])).optional()})).min(1).max(100)},async a=>{
+  tool('wix_batch_rich_text','批量设置富文本与按序对应的 PageLink 或 HTTPS 链接。预检后备份，回读失败尝试恢复。',{...page,dryRun,nativeLimitation:z.string().max(1000).optional().describe(limitationHelp),changes:z.array(z.object({id,text:z.string().optional(),links:z.array(z.union([z.object({pageId:id}).strict(),z.object({url:z.string().url()}).strict()])).optional()})).min(1).max(100)},async a=>{
     const warnings=a.changes.flatMap(c=>validateRichText(c.text||'').map(issue=>({id:c.id,issue})));
     if(warnings.some(x=>x.issue.startsWith('活动')))throw Error('富文本包含不支持的脚本');
-    return {...await change(a,await execute('plan',a)),warnings};
+    const plan=await execute('plan',a);
+    const inputs=plan.map(x=>({id:x.id,text:x.after.text}));
+    if(!a.dryRun)checkTextWrites(inputs,a.nativeLimitation);
+    const risks=inputs.filter(x=>!textStructure(x.text).nativeReady).map(x=>x.id);
+    return {...await change(a,plan),warnings,risks,advice:risks.length?nativeAdvice:undefined};
   });
   tool('wix_restore_patch','按 backupId 恢复新版网格或富文本补丁。检查站点、页面、断点和写后值，拒绝覆盖后续修改。',{...page,backupId:z.string().uuid(),dryRun},async a=>{
     const src=JSON.parse(fs.readFileSync(path.join(dir,a.backupId+'.json'),'utf8'));
