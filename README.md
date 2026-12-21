@@ -304,7 +304,7 @@ wix_layout_restore({ backup, componentId })   # 只还原一个
 | `wix_layout_restore` | 布局/样式快照还原 |
 | `wix_code_lint` | 括号配平、未使用 import、重复选择器、空规则 |
 
-完整矩阵见 [`skill/SKILL.md`](skill/SKILL.md)。
+完整矩阵见 [`skill/SKILL.md`](skill/SKILL.md)；151 个工具的完整目录（按领域分组、含通道标记）见 [`skill/references/tool-catalog.md`](skill/references/tool-catalog.md)。
 
 ---
 
@@ -450,6 +450,7 @@ WIX-Studio-MCP/
    │  ├─ wixsite.mjs       # 首页生成：build/pages/goto/save/shot
    │  └─ wixarticles.mjs   # 文章页生成：run <key> <pageId>
    └─ references/          # 实战备忘
+      ├─ tool-catalog.md              # 全部工具目录（按领域分组 + 通道标记）
       ├─ compat-cheatsheet.md        # 编译器行为与 API 限制（最常查）
       ├─ dashboard-capabilities.md   # 后台入口实测清单
       ├─ editor-ide-map.md

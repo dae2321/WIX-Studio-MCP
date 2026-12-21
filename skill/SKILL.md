@@ -28,6 +28,7 @@ WorkBuddy 专用进程设 `WIX_AGENT=workbuddy` 和 `WIX_BROWSER_MODE=iab`，只
 
 ## 按需参考
 
+- **完整工具目录**（151 个工具按领域分组、含通道标记）见 [工具目录](references/tool-catalog.md)；`node cli.mjs schema <工具名>` 看参数。
 - 布局、样式冲突及旧站兼容见 [布局和样式](references/layout-and-style.md) 和 [兼容备忘](references/compat-cheatsheet.md)。
 - 组件复制、数据集、工作流、媒体和回退见 [生产操作](references/production.md)。
 - 后台、官方 MCP、Velo 和权限见 [接口目录](references/studio-tools.md)、[官方 MCP](references/official-mcp.md)、[IDE](references/wix-ide.md) 和 [操作边界](references/safety.md)。

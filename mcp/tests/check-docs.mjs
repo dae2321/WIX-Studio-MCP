@@ -39,6 +39,16 @@ for (const doc of docs) {
   }
 }
 
+// 工具目录必须覆盖全部真实工具（避免新增工具后文档漏记）
+const catalogPath = path.join(ROOT, "skill/references/tool-catalog.md");
+const catalog = fs.existsSync(catalogPath) ? fs.readFileSync(catalogPath, "utf8") : "";
+const uncatalogued = [...real].filter((x) => !new RegExp("`" + x + "`").test(catalog));
+if (uncatalogued.length) {
+  problems += uncatalogued.length;
+  console.log("\n工具目录未收录: " + path.relative(ROOT, catalogPath));
+  for (const x of uncatalogued) console.log("  未收录: " + x);
+}
+
 console.log("源码工具数:",real.size);
 console.log("文档问题数: " + problems);
 console.log("已扫描文档: " + docs.length);
