@@ -9,15 +9,15 @@
 
 | 工具 | 用途 | 通道 |
 |---|---|---|
-| `wix_status` | 只读：返回 CDP 地址、编辑器/渲染帧 URL、当前页 id、documentServices 是否就绪、最近保存信息 | 只读·可并发 |
+| `wix_status` | 只读：返回 CDP 地址、编辑器/渲染帧 URL、当前页 id、documentServices 是否就绪、最近保存信息；宿主内置浏览器模式返回宿主通道状态 | 只读·可并发 |
 | `wix_browser_status` | 只读：返回浏览器模式(embedded/inapp/edge/cdp)、是否已连、inappBridge 客户端与排队、绑定站点 | 只读·可并发 |
-| `wix_browser_capabilities` | 只读：检查已配置 CDP 的 Wix 标签和渲染帧能力 | 只读·可并发 |
+| `wix_browser_capabilities` | 只读：检查已配置 CDP 的 Wix 标签和渲染帧能力；宿主内置浏览器模式返回宿主能力清单 | 只读·可并发 |
 | `wix_browser_release` | 断开本 MCP 的 CDP 连接并解除站点绑定（保留外部浏览器） | 离线/官方 HTTP |
 | `wix_start_here` | 只读：列出已打开的 Studio 编辑器（含 metaSiteId/pageId）并给下一步 bootstrapArgs；不切页、不绑定、不写入 | 只读·可并发 |
-| `wix_bootstrap` | 把本进程绑定到指定 Studio（解析 editorUrl 里 metaSiteId），后续 siteId 用它 | 离线/官方 HTTP |
-| `wix_environment_probe` | 只读：核对当前站点、页面、代码与组件接口是否可用 | 只读·可并发 |
-| `wix_sites` | 列出浏览器里的 Wix 编辑器标签（CDP 下扫全部；桥模式只返回已注入客户端的当前标签） | 只读·可并发 |
-| `wix_set_config` | 写 .state/config.json 持久化 editorUrl / cdpUrl（影响后续所有调用指向哪个站） | 离线/官方 HTTP |
+| `wix_bootstrap` | 记录目标 Studio（解析 editorUrl 里 metaSiteId）；宿主内置浏览器模式不连 CDP，只记录站点 | 离线/官方 HTTP |
+| `wix_environment_probe` | 只读：核对当前站点、页面、代码与组件接口是否可用；宿主模式返回通道能力（无 JS 求值） | 只读·可并发 |
+| `wix_sites` | 列出浏览器里的 Wix 编辑器标签（CDP 下扫全部；桥模式只返回已注入客户端的当前标签；宿主模式无枚举，改用 mcp__browser__user_open_tabs） | 只读·可并发 |
+| `wix_set_config` | 写 .state/config.json 持久化 editorUrl / cdpUrl（CDP 通道用）；不绑定站点，各工具按参数里的 siteId 独立操作 | 离线/官方 HTTP |
 | `wix_open_editor` | 用 Playwright 打开或切换 Studio 编辑器标签页 | 仅 CDP/Edge |
 | `wix_reopen_editor` | 重开/刷新 Studio 编辑器并等 documentServices 就绪（wix_publish 后标签常被关，需它） | 仅 CDP/Edge |
 | `wix_set_breakpoint` | 只切编辑器画布断点 desktop/tablet/mobile（UI 操作，不改站点数据）；返回 verified + canvasWidth + channel | 写/界面·串行排队 |
@@ -187,7 +187,7 @@
 | `wix_cms_create_collection` | 新建 CMS 集合（默认仅预检；同名不覆盖） | 离线/官方 HTTP |
 | `wix_cms_list_collections` | 只读：列出 CMS 集合与字段概览 | 离线/官方 HTTP |
 | `wix_cms_get_collection` | 只读：读取集合字段与权限 | 离线/官方 HTTP |
-| `wix_cms_query_items` | 只读：按 ID 排序读一页 CMS 内容（默认只返回 ID） | 离线/官方 HTTP |
+| `wix_cms_query_items` | 只读：按 ID 排序读一页 CMS 内容（集合不支持 _id 排序时自动改用默认顺序；默认只返回 ID） | 离线/官方 HTTP |
 | `wix_cms_backup` | 分页导出集合内容到本地 JSON（返回文件与校验值） | 离线/官方 HTTP |
 | `wix_cms_insert_missing` | 按稳定 ID 仅补缺失项（已有差异只报告；默认预检，写前备份+回查） | 离线/官方 HTTP |
 

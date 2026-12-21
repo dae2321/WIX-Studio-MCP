@@ -24,26 +24,51 @@ export function client(official,siteId){
         return j;
       }
     }
-    throw Error('Wix CMS response invalid: '+(raw.match(/WDE\d+|\b[45]\d\d\b/)?.[0]||'unknown'));
+    const wde=raw.match(/WDE\d+/)?.[0];
+    const status=raw.match(/\b[45]\d\d\b/)?.[0]||'unknown';
+    const err=Error('Wix CMS response invalid: '+(wde||status)+(wde?'':' '+raw.replace(/\s+/g,' ').slice(0,160)));
+    err.code=wde||status;err.sortUnsupported=/WDE0080|Invalid sorting field/i.test(raw);
+    throw err;
   };
 }
+// 有些集合（如 Members/PublicData、Members/FullData）拒绝按 _id 排序（WDE0080）。
+// 记下这些集合，之后直接走默认顺序，避免每次请求都先吃一次 400。
+const noIdSort=new Set();
 export async function scan(api,id,max=2000){
   const rows=[],seen=new Set();
   let total;
   for(;;){
     const offset=rows.length,limit=Math.min(100,max-offset);
     if(limit<=0)throw Error('超过扫描上限，停止写入。请提高 maxItems');
-    const r=await api('items/query','data-items/query-data-items',{dataCollectionId:id,query:{paging:{offset,limit},sort:[{fieldName:'_id',order:'ASC'}]},returnTotalCount:true});
+    const query=noIdSort.has(id)?{paging:{offset,limit}}:{paging:{offset,limit},sort:[{fieldName:'_id',order:'ASC'}]};
+    let r;
+    try{
+      r=await api('items/query','data-items/query-data-items',{dataCollectionId:id,query,returnTotalCount:true});
+    }catch(e){
+      if(e.sortUnsupported&&!noIdSort.has(id)){
+        noIdSort.add(id);
+        r=await api('items/query','data-items/query-data-items',{dataCollectionId:id,query:{paging:{offset,limit}},returnTotalCount:true});
+      }else throw e;
+    }
     if(!Array.isArray(r.dataItems))throw Error('CMS 未返回 dataItems');
-    const count=Number(r.pagingMetadata?.total);
-    if(!Number.isSafeInteger(count)||count<0||count>max||total!==undefined&&total!==count)throw Error('CMS 总数不稳定、缺失或超过 maxItems');
-    total=count;
+    const count=r.pagingMetadata?.total;
+    if(count!==undefined){
+      if(!Number.isSafeInteger(count)||count<0||count>max||total!==undefined&&total!==count)throw Error('CMS 总数不稳定、缺失或超过 maxItems');
+      total=count;
+    }
     for(const item of r.dataItems){
       if(!item?.id||seen.has(item.id)||!item.data)throw Error('CMS 分页不完整或 ID 重复');
       seen.add(item.id);rows.push(item);
     }
-    if(rows.length===total)return rows;
-    if(!r.dataItems.length||rows.length>total)throw Error('CMS 分页提前结束');
+    if(total!==undefined){
+      if(rows.length===total)return rows;
+      if(rows.length>total)throw Error('CMS 分页提前结束');
+      if(!r.dataItems.length)throw Error('CMS 分页提前结束');
+    }else{
+      // 集合不返回 total（如部分 Wix 应用集合）：以 hasNext / 空页判断结束，仍受 max 限制。
+      if(!r.dataItems.length||r.pagingMetadata?.hasNext===false)return rows;
+      if(rows.length>=max)throw Error('超过扫描上限，停止写入。请提高 maxItems');
+    }
   }
 }
 export function compare(rows,requested){
@@ -77,7 +102,8 @@ export async function insertMissing(api,args,backup){
 export function registerCMS({tool,z,official,state,site}){
   const base={siteId:z.string().uuid()},collectionId=z.string().regex(/^[\w/-]{1,100}$/);
   const list={...base,collectionId,maxItems:z.number().int().min(1).max(20000).default(2000)};
-  const api=a=>{const id=site();if(id&&id!==a.siteId)throw Error('CMS 与当前配置站点不符');return client(official,a.siteId)};
+  // 不绑定站点：每个调用自带 siteId，可同时维护多个站点（模板复制出的站点各自独立）。
+  const api=a=>client(official,a.siteId);
   const hash=z.string().regex(/^[a-f0-9]{64}$/);
   const common={...list,dryRun:z.boolean().default(true),planHash:hash.optional()};
   const change=z.object({id:z.string().min(1).max(100),fields:z.record(z.union([z.string(),z.number().finite(),z.boolean()]))}).strict();
@@ -123,8 +149,11 @@ export function registerCMS({tool,z,official,state,site}){
     return {collections:r.collections.map(c=>({id:c.id,name:c.displayName,fields:c.fields?.map(f=>f.key)})),paging:r.pagingMetadata};
   });
   tool('wix_cms_get_collection','读取目标集合字段及权限。',{...base,collectionId},a=>api(a)('collections/'+encodeURIComponent(a.collectionId),'collection-management/data-collections/get-data-collection'));
-  tool('wix_cms_query_items','按 ID 排序读取一页内容。默认只返回 ID，按需列出 fields。',{...base,collectionId,limit:z.number().int().min(1).max(100).default(25),offset:z.number().int().nonnegative().default(0),fields:z.array(z.string()).default([])},async a=>{
-    const r=await api(a)('items/query','data-items/query-data-items',{dataCollectionId:a.collectionId,query:{paging:{offset:a.offset,limit:a.limit},sort:[{fieldName:'_id',order:'ASC'}]},returnTotalCount:true});
+  tool('wix_cms_query_items','按 ID 排序读取一页内容（集合不支持 _id 排序时自动改用默认顺序）。默认只返回 ID，按需列出 fields。',{...base,collectionId,limit:z.number().int().min(1).max(100).default(25),offset:z.number().int().nonnegative().default(0),fields:z.array(z.string()).default([])},async a=>{
+    const request=(sort)=>api(a)('items/query','data-items/query-data-items',{dataCollectionId:a.collectionId,query:{paging:{offset:a.offset,limit:a.limit},...(sort?{sort:[{fieldName:'_id',order:'ASC'}]}:{})},returnTotalCount:true});
+    let r;
+    try{r=await request(true)}
+    catch(e){if(!e.sortUnsupported)throw e;r=await request(false)}
     return {paging:{offset:a.offset,count:r.dataItems.length,total:r.pagingMetadata?.total,hasNext:r.pagingMetadata?.hasNext},items:r.dataItems.map(x=>({id:x.id,data:Object.fromEntries(a.fields.filter(k=>Object.hasOwn(x.data,k)).map(k=>[k,x.data[k]]))}))};
   });
   tool('wix_cms_backup','分页导出集合内容，保存本地 JSON，返回文件和校验值。',list,async a=>{

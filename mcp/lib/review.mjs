@@ -47,7 +47,6 @@ function write(file,data){
 }
 export async function runReview(a,{site,state,official,renderHTML=extract}){
  if(a.snapshot&&a.cms)throw Error('请选择快照或官方 CMS 一种来源');
- if(a.cms&&site()&&a.cms.siteId!==site())throw Error('CMS 站点不符');
  const source=readHTML(a.file);
  const options={render:a.render,channel:a.channel,widths:[...new Set(a.widths)],routes:a.routes??[''],discover:!a.routes&&a.render};
  const key=hash([1,options,source]);

@@ -45,7 +45,6 @@ export function registerLibrary({tool,z,state,official,site,activeSite,execute,u
  const locale=z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/);
  tool('wix_extract_html','离线解析本地 HTML，可信文件可开启 render 执行内联脚本，routes 传 hash 名。',{file:z.string(),render:z.boolean().default(false),routes:z.array(z.string().max(100)).min(1).max(30).default(['']),channel:z.enum(['chrome','msedge']).default('chrome')},extract);
  tool('wix_media_batch','批量上传 JPG PNG WebP，先预检，再传 expectedHashes。省略 files 查看本站本地上传索引。',{siteId,files:z.array(z.string()).min(1).max(30).optional(),expectedHashes:z.array(z.string()).optional(),dryRun},a=>{
- if(site()&&site()!==a.siteId)throw Error('站点不符');
  return media(a,state,official);
  });
  tool('wix_detail_template','新闻、产品、案例的动态页字段、组件与多语言 SEO Velo 代码，不写站点。',{kind:z.enum(['news','product','case']),collectionId:selector,datasetId:selector,locales:z.array(locale).min(1).max(20),defaultLocale:locale},detail);

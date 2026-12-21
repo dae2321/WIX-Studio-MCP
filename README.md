@@ -195,6 +195,8 @@ WorkBuddy 会话不会连豆包桥，豆包会话不会连 WorkBuddy 宿主通�
 | 2 | `.state/config.json` 的 `editorUrl`（用 `wix_set_config` 写入） |
 | 3 | 已打开的编辑器标签页（`wix_sites` 自动发现） |
 
+**不绑定站点**：除 CDP 通道的默认编辑器地址外，任何工具都不把进程绑定到某个站点——每个调用自带 `siteId`（`wix_cms_*`、`wix_media_batch`、`wix_official_call` 等），可同时维护多个站点（模板复制出的站点各自独立）。
+
 ### CDP 地址
 
 `embedded` 模式用 `WIX_EMBEDDED_CDP_URL`；其他模式按 `WIX_CDP_URL` → `cfg.cdpUrl` → `http://127.0.0.1:9222`。

@@ -130,7 +130,6 @@ export function registerProduction(deps){
  tool('wix_link_assets','按明确记录 ID 批量上传并关联 Wix 媒体，返回可导入记录文件，不直接覆盖 CMS。',{
  siteId,snapshot:z.string(),links:z.array(z.object({id,field,file:z.string()})).min(1).max(30),token,dryRun
  },async a=>{
- if(site()&&site()!==a.siteId)throw Error('站点不符');
  const raw=localJSON(a.snapshot),rows=Array.isArray(raw)?raw:raw.rows||raw.items;
  if((raw.siteId||raw.collection?.siteId)&&a.siteId!==(raw.siteId||raw.collection.siteId))throw Error('站点不符');
  const index=new Map(rows.map(r=>[r.id,r]));

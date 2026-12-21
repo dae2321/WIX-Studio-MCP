@@ -13,7 +13,7 @@ import {editor} from './editor-ops.mjs';
 import {identity,validateRichText} from './guard.mjs';
 import {registerCMS} from './cms.mjs';
 
-export function registerStudio({server,z,ok,fail,official,state,site,dsEval,uiPage,ensureFrame,FS_HELPERS,connect,setSession,activeSite}){
+export function registerStudio({server,z,ok,fail,official,state,site,dsEval,uiPage,ensureFrame,FS_HELPERS,connect,setSession,activeSite,hostMode=false}){
   const tool=(name,description,schema,fn)=>server.tool(name,description,schema,async (a,extra)=>{
     try{return ok(await (name.startsWith('wix_workflow_')?fn(a,extra?.signal):fn(a)))}catch(e){return fail(e)}
   });
@@ -47,7 +47,7 @@ export function registerStudio({server,z,ok,fail,official,state,site,dsEval,uiPa
       return {...await execute('apply',{pageId:a.pageId,plan}),backupId};
     }catch(e){throw Error(e.message+'；备份 '+backupId)}
   }
-  tool('wix_bootstrap','连接指定 Studio。优先传完整 editorUrl，自动读取 metaSiteId。没有地址先调 wix_start_here。startEdge:true 允许启动专用 Edge。',{editorUrl:z.string().url().optional(),startEdge:z.boolean().optional(),siteId:z.string().uuid().optional()},async a=>{
+  tool('wix_bootstrap','连接指定 Studio。优先传完整 editorUrl，自动读取 metaSiteId。没有地址先调 wix_start_here。startEdge:true 允许启动专用 Edge。WorkBuddy 宿主内置浏览器模式只记录目标站点，不连 CDP。',{editorUrl:z.string().url().optional(),startEdge:z.boolean().optional(),siteId:z.string().uuid().optional()},async a=>{
     if(a.editorUrl){
       const target=identity(a.editorUrl);
       if(!target)throw Error('需要 https://站点子域名.editor.wix.com/studio/编辑器ID?metaSiteId=站点ID，调用 wix_start_here 获取地址');
@@ -57,14 +57,23 @@ export function registerStudio({server,z,ok,fail,official,state,site,dsEval,uiPa
       setSession(a.editorUrl)
     }
     if(!a.siteId)throw Error('请传完整 editorUrl 或调用 wix_start_here 获取 bootstrapArgs');
+    if(hostMode){
+      if(a.startEdge)throw Error('当前进程仅使用 WorkBuddy 内置浏览器，不启动 Edge。');
+      return {nativeFirst:nativeAdvice,siteId:a.siteId,channel:'workbuddy-iab',ready:false,
+        note:'宿主内置浏览器没有 documentServices：已记录目标站点，页面操作走 mcp__browser__*，核对用 wix_workbuddy_iab + wix_iab_snapshot。',
+        next:['mcp__browser__tab_url','mcp__browser__dom_cua_get_visible_dom','wix_iab_snapshot']};
+    }
     if(site()!==a.siteId)throw Error('仅凭 siteId 无法定位未绑定站点，请调用 wix_start_here 获取 bootstrapArgs 或提供完整 editorUrl');
     await connect(a.startEdge);
     if(await activeSite()!==a.siteId)throw Error('编辑器目标错误');
     return {nativeFirst:nativeAdvice,siteId:a.siteId,...await dsEval('return {pageId:ds.pages.getCurrentPageId(),ready:!!ds.components,code:!!ds.wixCode?.fileSystem}')};
   });
-  tool('wix_environment_probe','检查当前站点、页面、代码和组件接口，不写入。',{},async()=>({
-    siteId:await activeSite(),...await dsEval('return {pageId:ds.pages.getCurrentPageId(),code:ds.wixCode?.isProvisioned?.()??false,components:typeof ds.components?.duplicate==="function",layout:typeof ds.responsiveLayout?.update==="function",breakpoints:typeof ds.breakpoints?.get==="function",canvas:innerWidth}')
-  }));
+  tool('wix_environment_probe','检查当前站点、页面、代码和组件接口，不写入。WorkBuddy 宿主内置浏览器模式返回宿主通道能力，不连 CDP。',{},async()=>{
+    if(hostMode)return {siteId:site()||null,mode:'iab',channel:'workbuddy-iab',cdp:false,documentServices:false,
+      capabilities:{visibleDom:true,actionBatch:true,nativeBatch:true,validateRichText:true,responsiveReview:true,officialHttp:true,jsEval:false},
+      note:'宿主内置浏览器没有 JS 求值与 documentServices：页面读取用 mcp__browser__* + wix_iab_snapshot，写前预检用 wix_native_batch / wix_validate_rich_text。'};
+    return {siteId:await activeSite(),...await dsEval('return {pageId:ds.pages.getCurrentPageId(),code:ds.wixCode?.isProvisioned?.()??false,components:typeof ds.components?.duplicate==="function",layout:typeof ds.responsiveLayout?.update==="function",breakpoints:typeof ds.breakpoints?.get==="function",canvas:innerWidth}')};
+  });
   // Store no copy in the result or on disk. The caller controls the native edit.
   const baselines=new Map();
   async function textState(a){

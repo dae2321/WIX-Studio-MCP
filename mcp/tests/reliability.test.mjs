@@ -25,6 +25,19 @@ test('duplicate and incomplete result stop writes',async()=>{
  assert.throws(()=>compare([],items.concat(items)));
  for(const dataItems of [[],items.concat(items)])await assert.rejects(scan(async()=>({dataItems,pagingMetadata:{total:2}}),'test'));
 });
+test('collections without _id sort or total still scan safely',async()=>{
+ // Wix 应用集合（如 Members/FullData）拒绝按 _id 排序：WDE0080
+ const sortErr=Object.assign(new Error('Wix CMS response invalid: WDE0080'),{code:'WDE0080',sortUnsupported:true});
+ let attempts=0;
+ const noSort=await scan(async(e,d,b)=>{attempts++;if(b.query.sort)throw sortErr;return {dataItems:items,pagingMetadata:{total:2}}},'Members/FullData');
+ assert.deepEqual(noSort,items);assert.equal(attempts,2);
+ // 不返回 total 的集合（Locations）：按 hasNext 结束，不误报「总数不稳定」
+ const noTotal=await scan(async(e,d,b)=>({dataItems:b.query.paging.offset?[]:items,pagingMetadata:{hasNext:b.query.paging.offset===0}}),'Locations/Locations');
+ assert.deepEqual(noTotal,items);
+ // 不返回 total 且一直 hasNext：受 max 限制，不无限循环
+ let n=0;
+ await assert.rejects(scan(async()=>({dataItems:[{id:'r'+(n++),data:{}}],pagingMetadata:{hasNext:true}}),'Loop/Collection',3),/超过扫描上限/);
+});
 test('timeout after successful insert never replays, preserves edits',async()=>{
  let rows=[items[0]],calls=0;
  const api=async(endpoint,doc,b)=>{

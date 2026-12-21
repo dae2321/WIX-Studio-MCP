@@ -76,7 +76,7 @@ const inappHealth=hostOnly||!bridgeMode?async()=>null:bridgeHealth;
 const inappExec=hostOnly||!bridgeMode?async()=>{throw Error(offlineHint())}:bridgeExec;
 const DEFAULT_CHANNEL='其它会话默认专用 Edge（CDP 9222）；豆包会话走内置浏览器桥（node inapp-bridge.mjs + 注入页面客户端脚本，见 references/in-app-browser-runbook.md）。';
 function offlineHint(){
- if(adapter.agent==='workbuddy')return 'WorkBuddy 内置浏览器由宿主通过 mcp__browser__* 控制，本进程不连 CDP 或桥。先用 wix_workbuddy_iab 核对浏览器、标签与错误恢复（browsers_list → browser_info → user_open_tabs → tabs_claim），可见 DOM 交给 wix_iab_snapshot 解析，坐标批次用 wix_iab_actions 生成。';
+ if(adapter.agent==='workbuddy')return 'WorkBuddy 内置浏览器由宿主通过 mcp__browser__* 控制，没有 JS 求值（ds）与 CDP，本工具在此通道不可用。替代：页面可见内容用 dom_cua_get_visible_dom + wix_iab_snapshot，点击/输入/截图用 dom_cua_* / cua_* / tab_screenshot + wix_iab_actions；写前预检用 wix_native_batch / wix_validate_rich_text / wix_responsive_review；站点数据（CMS、媒体、站点列表、页面 SEO 等）用官方 HTTP 工具 wix_cms_* / wix_media_batch / wix_official_call；状态用 wix_status / wix_environment_probe / wix_browser_status。';
  if(adapter.agent==='doubao')return '豆包内置浏览器桥（127.0.0.1:'+inappPort()+'/health 不通）：在 wix_studio/mcp 目录运行 `node inapp-bridge.mjs` 起桥，再按 references/in-app-browser-runbook.md 注入页面客户端脚本。豆包会话不会改用 Edge。';
  return adapter.mode==='embedded'
   ? '内置浏览器端点未响应：请确认已在 Agent 内置浏览器打开目标 Studio 编辑器，且客户端仍授权该调试端点。不会回退到 Edge。'
@@ -559,8 +559,9 @@ server.tool(
   }
 );
 
-server.tool("wix_status", "检查 CDP 连接、Studio 编辑器与 documentServices 就绪状态。", {}, async () => {
+server.tool("wix_status", "检查 CDP 连接、Studio 编辑器与 documentServices 就绪状态；WorkBuddy 宿主内置浏览器模式返回宿主通道状态。", {}, async () => {
   try {
+    if (hostOnly) return ok({ ...workbuddyIabStatus(VERSION), cdp: null, editorUrl: EDITOR_URL || null, ready: false, note: "宿主内置浏览器没有 CDP/documentServices：页面状态用 mcp__browser__tab_url / tab_title / dom_cua_get_visible_dom + wix_iab_snapshot 读取。" });
     const frame = await ensureFrame();
     const info = await frame.evaluate(() => ({
       url: location.href,
@@ -3444,6 +3445,13 @@ server.tool(
   {},
   async () => {
     try {
+      if (hostOnly) {
+        return ok({
+          count: 0, editors: [], channel: 'workbuddy-iab',
+          note: 'WorkBuddy 宿主内置浏览器没有 CDP 枚举：标签列表用 mcp__browser__user_open_tabs / tabs_list，站点用 tab_url 的 metaSiteId 或 wix_workbuddy_iab 匹配。',
+          next: ['mcp__browser__browsers_list', 'mcp__browser__browser_info', 'mcp__browser__user_open_tabs']
+        });
+      }
       const hbSites = await inappUiReady();
       if (hbSites) {
         // 桥模式只能看到已注入客户端的编辑器标签（=当前绑定站点），没法像 CDP 那样枚举整个浏览器
@@ -4500,7 +4508,12 @@ server.tool('wix_browser_status','只读核对 MCP 版本和通道。WorkBuddy �
   editorAttached:!!editorPage&&!editorPage.isClosed(),idleMinutes:Number(process.env.WIX_CDP_IDLE_MINUTES??15)
  });
 });
-server.tool('wix_browser_capabilities','只读检查已配置 CDP 的 Wix 标签及渲染帧能力，不启动、不开页、不切换。',{},async()=>{
+server.tool('wix_browser_capabilities','只读检查已配置 CDP 的 Wix 标签及渲染帧能力；宿主内置浏览器模式返回宿主能力清单。',{},async()=>{
+ if(hostOnly){
+  const s=workbuddyIabStatus(VERSION);
+  return ok({agent:'workbuddy',mode:'iab',channel:'workbuddy-iab',editors:[],hostBrowser:s.hostBrowser,
+   note:'宿主内置浏览器没有 CDP 端点：能力清单见 hostBrowser.capabilities，标签与页面状态用 mcp__browser__* 读取。'});
+ }
  await connect(false);
  const editors=[];
  for(const page of browser.contexts().flatMap(c=>c.pages())){
@@ -4587,7 +4600,7 @@ server.tool('wix_start_here','START HERE browser=doubao 仅走内置桥；WorkBu
     });
   }catch(e){return fail(e)}
 });
-registerStudio({server,z,ok,fail,official,state:STATE_DIR,dsEval,uiPage,ensureFrame,FS_HELPERS,connect,setSession:url=>{EDITOR_URL=url;editorFrame=null;editorPage=null},
+registerStudio({server,z,ok,fail,official,state:STATE_DIR,dsEval,uiPage,ensureFrame,FS_HELPERS,connect,hostMode:hostOnly,setSession:url=>{EDITOR_URL=url;editorFrame=null;editorPage=null},
   site:()=>identity(EDITOR_URL)?.siteId,
   activeSite:async()=>{await ensureFrame();const id=identity(editorPage?editorPage.url():EDITOR_URL)?.siteId;
     if(!id)throw Error('请指定带 metaSiteId 的编辑器');return id}

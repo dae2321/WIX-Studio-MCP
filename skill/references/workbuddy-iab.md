@@ -40,7 +40,8 @@ MCP 配置里设 `WIX_AGENT=workbuddy`（改完需重启 MCP 进程）。`WIX_BR
 | 截图 | `tab_screenshot`（`clip` / `fullPage` / `format` / `quality`）；批量里的 `screenshot` 动作（无 `fullPage`） | 返回 MCP 图片内容；图片可能被压缩并提示 `Resized from WxH to WxH` |
 | 任意 JS / `ds` | **没有** | 不能调用 `documentServices`；`wix_eval`、`wix_measure`、`wix_page_snapshot`、`wix_list_components`、`wix_set_text` 等依赖 `dsEval` 的工具在此通道不可用，会提示宿主模式 |
 | 离线工具 | `wix_workbuddy_iab` / `wix_iab_snapshot` / `wix_iab_actions` / `wix_native_batch` / `wix_validate_rich_text` / `wix_responsive_review` | `wix_responsive_review` 的 `changes` 可离线校验文字；`sections` 几何行需要宿主实测坐标，WorkBuddy IAB 读不到元素几何，**不要编造** |
-| 官方 HTTP | `wix_cms_*` / `wix_media_batch` / `wix_official_call` 等 | 不依赖浏览器，走官方 MCP OAuth；未授权时先 `wix_auth_login` |
+| 官方 HTTP | `wix_cms_*` / `wix_media_batch` / `wix_official_call` 等 | 不依赖浏览器，走官方 MCP OAuth；未授权时先 `wix_auth_login`。**不绑定站点**：每个调用自带 siteId，可同时维护多个站点 |
+| 状态与探测 | `wix_status` / `wix_browser_status` / `wix_environment_probe` / `wix_browser_capabilities` / `wix_sites` / `wix_bootstrap` | 宿主模式不连 CDP：返回宿主通道状态与能力清单；`wix_sites` 不做 CDP 枚举，标签改用 `mcp__browser__user_open_tabs` |
 
 快照格式（`dom_cua_get_visible_dom` 返回的 `snapshot`）：一串空格分隔的 `<tag node_id=N 属性…>文本</tag>` 或 `<tag node_id=N … />`。属性只有 `aria-disabled`、`aria-label`、`contenteditable`、`href`、`name`、`placeholder`、`role`、`title`、`type` 和表单状态（`value`、`checked`、`disabled`、`readOnly`、`multiple`、`required`、`selected`、`selected-options`）。没有 `data-hook`、`id`、`class`、坐标。上限 **200 元素 / 20000 字符**，按主帧（编辑器外壳）→ 子帧（画布）顺序截断，外壳元素先占额度。
 
