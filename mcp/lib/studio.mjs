@@ -1,6 +1,8 @@
 import {checkTextWrites,textStructure,nativeAdvice,limitationHelp,compareTextState} from './native-first.mjs';
 import {createHash} from 'node:crypto';
 import {registerProduction} from './production.mjs';
+import {registerNativePanel} from './native-panel.mjs';
+import {registerPreviewReview} from './preview-review.mjs';
 import {registerWorkflow,gridPlan} from './workflow.mjs';
 import {registerLibrary} from './library.mjs';
 import {bindings} from './bindings.mjs';
@@ -32,6 +34,8 @@ export function registerStudio({server,z,ok,fail,official,state,site,dsEval,uiPa
     return token;
   }
   registerProduction({tool,z,dsEval,state,activeSite,execute,save,uiPage,site,official});
+  registerNativePanel({tool,z,dsEval,activeSite,execute,save,uiPage});
+  registerPreviewReview({tool,z,dsEval,activeSite,uiPage,state});
   registerWorkflow({tool,z,dsEval,state,activeSite,execute,save});
   registerLibrary({tool,z,state,official,site,activeSite,execute,uiPage,ensureFrame,save,dsEval,FS_HELPERS});
   async function change(a,plan){

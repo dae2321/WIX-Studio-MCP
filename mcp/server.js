@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {breakpointEdit,mediaReady,renderedStyle} from "./lib/render-check.mjs";
+import {waitForStudioMode} from "./lib/preview-review.mjs";
 /**
  * wix-studio-mcp — 通过 CDP 驱动 Wix Studio 编辑器内部的 documentServices API。
  *
@@ -42,6 +43,8 @@ import { z } from "zod";
 import { chromium } from "playwright-core";
 import fs from "node:fs";
 import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 // ---- 公共层（lib/） --------------------------------------------------------
 import {
@@ -61,13 +64,108 @@ const cfg = readJson(CONFIG_FILE, {});
 // cfg 已在顶部 import 之后读取；此处不再重复定义日志/重试/JSON 读写，
 // 它们统一放在 lib/ 下（paths / log / retry / respond）。
 import {profile,reserve} from './lib/browser-profile.mjs';
+import {inappHealth as bridgeHealth,inappExec as bridgeExec,inappPort} from './lib/inapp-bridge.mjs';
 const adapter=profile(process.env,process.env.WIX_CDP_URL||cfg.cdpUrl||"http://127.0.0.1:9222");
 const CDP_URL=adapter.url;
-const DEFAULT_CHANNEL='默认通道是 Agent 内置浏览器：先在豆包内置浏览器打开 Studio 编辑器，按 references/in-app-browser-runbook.md 注入 documentServices；只有显式启用 Edge 时才走 CDP。';
+const hostOnly=adapter.mode==='iab';
+// The desktop app owns authorization, navigation and the life of its tabs.
+// An IAB-only process never discovers, starts or sends commands to a separate browser.
+const inappHealth=hostOnly?async()=>null:bridgeHealth;
+const inappExec=hostOnly?async()=>{throw Error(offlineHint())}:bridgeExec;
+const DEFAULT_CHANNEL='默认通道是 Agent 内置浏览器：先在豆包内置浏览器打开 Studio 编辑器，然后走内置浏览器桥（node inapp-bridge.mjs + 注入页面客户端脚本，见 references/in-app-browser-runbook.md），之后 wix_* 工具直接可用；只有显式启用 Edge 时才走 CDP。';
 function offlineHint(){
+ if(adapter.agent==='workbuddy')return 'WorkBuddy 内置浏览器由宿主通过 mcp__browser__* 控制，本进程不连 CDP 或桥。先用 wix_workbuddy_iab 核对浏览器、标签与错误恢复（browsers_list → browser_info → user_open_tabs → tabs_claim），可见 DOM 交给 wix_iab_snapshot 解析，坐标批次用 wix_iab_actions 生成。';
+ if(useHostRoute(adapter))return 'Codex 内置标签由宿主控制。用 wix_codex_iab 核对现有标签，wix_responsive_review 批量预检。未连接可直写通道。';
  return adapter.mode==='embedded'
   ? '内置浏览器端点未响应：请确认已在 Agent 内置浏览器打开目标 Studio 编辑器，且客户端仍授权该调试端点。不会回退到 Edge。'
-  : 'MCP 没有连上浏览器。'+DEFAULT_CHANNEL+'确实要用专用 Edge 时，显式调用 wix_start_here({startEdge:true}) 或设 WIX_BROWSER_MODE=edge。';
+  : 'MCP 没有连上浏览器。'+DEFAULT_CHANNEL+'现在也没有探测到内置浏览器桥（127.0.0.1:'+inappPort()+'/health 不通）。两条路：①（推荐）在 wix_studio/mcp 目录运行 `node inapp-bridge.mjs` 起桥，再按 references/in-app-browser-runbook.md 注入页面客户端脚本；② 不起桥时只能用 omni_device_use 的 dsCall 注入法。确实要用专用 Edge 时，显式调用 wix_start_here({startEdge:true}) 或设 WIX_BROWSER_MODE=edge。';
+}
+
+// ---- 内置浏览器桥帧（无 CDP 时的通道） ---------------------------------------
+// 桥帧模仿 Playwright Frame 的最小接口：evaluate(code) → POST /exec → 页面 w.eval(code)。
+// 页面端在 preview-frame 作用域执行，所以 dsEval 拼出来的整段 `(async () => {...})()`
+// 可以原样送过去，window/document/documentServices 都是画布帧的。
+let inappFrameObj=null;
+function inappSite(){ try{ return identity(EDITOR_URL)?.siteId||undefined; }catch(e){ return undefined; } }
+function inappFrame(){
+ if(inappFrameObj)return inappFrameObj;
+ inappFrameObj={
+  __inapp:true,
+  isDetached:()=>false,
+  url:()=>'inapp://preview-frame',
+  async evaluate(fnOrCode,arg){
+   let code;
+   if(typeof fnOrCode==='function')code='(async () => ('+fnOrCode.toString()+')('+JSON.stringify(arg===undefined?null:arg)+'))()';
+   else code=String(fnOrCode);
+   const j=await inappExec(code, 120000, {site:inappSite()});
+   if(j&&j.err)throw Error(j.err);
+   if(j&&typeof j.ok==='string'){try{return JSON.parse(j.ok)}catch{return j.ok}}
+   return null;
+  }
+ };
+ return inappFrameObj;
+}
+// 顶层（编辑器外壳）求值：在编辑器主世界 window.eval 里跑，document 是编辑器外壳文档（不是画布帧）。
+// 用于顶栏 DOM 操作（断点按钮等）。CDP 模式下退化为 editorPage.evaluate。
+// body 是函数体（可 return）。
+async function topEval(body, timeoutMs=60000){
+ const code='(async () => { '+body+' })()';
+ if(!(browser&&browser.isConnected())){
+  const h=await inappHealth(800);
+  if(h&&h.hasClient){
+   const j=await inappExec(code, timeoutMs, {mode:'top', site:inappSite()});
+   if(j&&j.err)throw Error(j.err);
+   if(j&&typeof j.ok==='string'){try{return JSON.parse(j.ok)}catch{return j.ok}}
+   return null;
+  }
+ }
+ await ensureFrame();
+ return editorPage.evaluate(code);
+}
+// 自动拉起桥：CDP 不在时，健康检查不通就在后台 spawn `node inapp-bridge.mjs`（detached，不随本进程退出），
+// 最多等 waitMs；并发调用共用同一个启动 Promise。失败返回 null（调用方按「桥不可用」给原提示）。
+let bridgeSpawning=null;
+async function ensureInappBridge(waitMs=3500){
+ if(hostOnly)return null;
+ let h=await inappHealth(600);
+ if(h)return h;
+ if(!bridgeSpawning){
+  const entry=path.join(path.dirname(fileURLToPath(import.meta.url)),'inapp-bridge.mjs');
+  bridgeSpawning=(async()=>{
+   try{
+    if(fs.existsSync(entry)){
+     const ch=spawn(process.execPath,[entry],{cwd:path.dirname(entry),detached:true,stdio:'ignore',windowsHide:true});
+     ch.unref();
+     log.info('inapp.bridge.spawn',{pid:ch.pid||null});
+    }
+   }catch(e){ log.warn('inapp.bridge.spawn.fail',{err:String(e&&e.message||e).slice(0,200)}); }
+   const end=Date.now()+waitMs;
+   while(Date.now()<end){
+    await new Promise(r=>setTimeout(r,300));
+    h=await inappHealth(500);
+    if(h)return h;
+   }
+   return null;
+  })().finally(()=>{bridgeSpawning=null;});
+ }
+ return bridgeSpawning;
+}
+// 桥是否可用：桥在跑 + 页面客户端在线（45 秒内轮询过）。桥没起会自动尝试拉起（免手动 Start-Process）。
+// 桥在跑但客户端还没重连（刚重启桥 / 刚自动拉起 → 页面端 worker 约 1.5s 后才会回来）时，
+// 不能立刻判离线：短等最多 3s 等 hasClient 变 true，等到就照常继续（实测：自动拉起后首调不再误报「没有连上」）。
+async function inappReady(timeoutMs=1200){
+ let h=await inappHealth(timeoutMs);
+ if(!h)h=await ensureInappBridge(3500);
+ if(!h)return null;
+ if(h.hasClient)return h;
+ const end=Date.now()+3000;
+ while(Date.now()<end){
+  await new Promise(r=>setTimeout(r,250));
+  const h2=await inappHealth(600);
+  if(h2&&h2.hasClient)return h2;
+  if(h2)h=h2;
+ }
+ return h;
 }
 function newEditorTab(ctx){
  if(adapter.mode==='embedded')throw Error('请先在 Agent 内置浏览器中打开目标 Wix 编辑器，再重新绑定');
@@ -130,6 +228,7 @@ async function cdpAlive(){
   }catch{return false}
 }
 async function connect(explicit) {
+  if(hostOnly)throw Error(offlineHint());
   const allow=adapter.dedicated && mayStart(explicit,connectedBefore,process.env.WIX_AUTO_EDGE);
   if (browser && browser.isConnected()) return browser;
   // 端口探测只用于「端口确实没开」时快速失败；端口开着就直接连，
@@ -159,8 +258,17 @@ async function findEditorPage(){
   return choose(browser.contexts().flatMap(ctx=>ctx.pages()),null,EDITOR_URL);
 }
 async function ensureFrame() {
+  if(hostOnly)throw Error(offlineHint());
   if(process.env.WIX_REQUIRE_TARGET==="1"&&!identity(EDITOR_URL)?.siteId)throw Error("请先调用 wix_start_here {}，核对站点后将对应 bootstrapArgs 传给 wix_bootstrap");
   if(EDITOR_URL&&!identity(EDITOR_URL))throw Error('无效 Wix Studio 目标');
+
+  // 内置浏览器桥：没有 CDP（browser 未连接）时优先用桥。桥在跑但页面客户端离线时明确报错，
+  // 不掉进 CDP 分支给一句「没连上浏览器」，免得误以为要去启 Edge。
+  if (!(browser && browser.isConnected())) {
+    const h = await inappReady(1200);
+    if (h && h.hasClient) return inappFrame();
+    if (h && !h.hasClient) throw Error('内置浏览器桥在跑（127.0.0.1:' + inappPort() + '），但编辑器页面没有连上：请按 references/in-app-browser-runbook.md 在内置浏览器编辑器标签注入客户端脚本（编辑器刷新或新开标签后都要重注）。');
+  }
 
   // 快路径：缓存的帧还活着就直接用（绝大多数调用走这里，省掉一次跨进程探测）
   if (browser?.isConnected() && editorFrame && !editorFrame.isDetached() && editorPage && !editorPage.isClosed() && matchesEditorTarget(editorPage.url()) &&
@@ -300,9 +408,25 @@ async function pageChildIds() {
 
 // ---- 公共辅助（实现见 lib/wix-helpers.mjs）--------------------------------
 import {checkTextWrites, checkVisualCode, requireLimitation, nativeAdvice, limitationHelp} from './lib/native-first.mjs';
+import {LEGEND as TOOL_DOC_LEGEND} from './lib/tool-docs.mjs';
 const nativeLimitation=z.string().trim().max(1000).optional().describe(limitationHelp);
-const server = new McpServer({ name: "wix-studio-mcp", version: VERSION },{instructions:nativeAdvice+' '+limitationHelp});
-const registered = wrapTools(server,lease,()=>reserve(adapter.key));
+const server = new McpServer({ name: "wix-studio-mcp", version: VERSION },{instructions:nativeAdvice+' '+limitationHelp+' '+TOOL_DOC_LEGEND});
+// 内置浏览器桥在线时：只读工具并行（不走进程内串行队列、不拿跨进程命名管道锁），
+// 页面端有 WORKERS 个 worker 并发执行，所以多个 CLI 进程 / 多个 MCP 请求可以同时读。
+// 准确度优先：写工具（改文字/结构/保存/发布/回滚…）一律不放行，仍走串行队列 + 跨进程锁，
+// 避免两个写请求同时改同一页互相覆盖。wix_eval 可写可读，默认串行；调用方传 parallel:true 才放行。
+const INAPP_READONLY_TOOLS=/^wix_(status|list_pages|get_page|page_structure|list_components|get_component|get_component_style|get_responsive_layout|get_breakpoint_layout|get_breakpoint_style|get_theme|get_menu|diagnose_layout|list_sections|list_code|read_code|code_search|code_lint|css_get|css_diff|css_impact|css_plan|css_block_list|sections_audit|rich_text_gap|measure|page_snapshot|page_audit|text_edit_check|validate_rich_text|environment_probe|ui_list_hooks|ui_panel_state|browser_status|browser_capabilities|sites|auth_status|official_tools|cms_list_collections|cms_get_collection|cms_query_items|cms_binding_audit|draft_check|project_review|workflow_plan|find_images|component_map|baseline_diff|code_backup|checkpoint)$/;
+import {offlineTool,useHostRoute,reviewNative,reviewSchema} from './lib/responsive-review.mjs';
+const inappParallel=async(name,a)=>{
+ // Host-routed and offline calls should never launch the independent bridge or queue for a browser lock.
+ if(offlineTool(name,a,adapter))return true;
+ if(browser&&browser.isConnected())return false;
+ const h=await ensureInappBridge(3500);
+ if(!(h&&h.hasClient))return false;
+ if(name==='wix_eval')return !!(a&&a.parallel===true);
+ return typeof name==='string'&&INAPP_READONLY_TOOLS.test(name);
+};
+const registered = wrapTools(server,lease,()=>reserve(adapter.key),inappParallel);
 
 // ---------------------------------------------------------------------------
 // 会话
@@ -320,6 +444,48 @@ server.tool(
         mobile: "breakpoint-320-750"
       };
       const hook = hooks[device];
+
+      // —— 内置浏览器桥模式：没有 Playwright，直接在外壳主世界用 DOM 点断点按钮，再用 ds 回读画布宽度 ——
+      if (!(browser && browser.isConnected())) {
+        const hb = await inappHealth(800);
+        if (hb && hb.hasClient) {
+          const clickRes = await topEval(`
+            var hook = ${JSON.stringify(hook)};
+            function fire(el){ el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true})); el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true})); el.click(); }
+            var el = document.querySelector('[data-hook="' + hook + '"]');
+            if (!el || el.offsetParent === null) {
+              var tr = document.querySelector('[data-hook="main-bar-item-BREAKPOINTS"]');
+              if (tr) { fire(tr); await new Promise(function(r){ setTimeout(r, 500); }); }
+              el = document.querySelector('[data-hook="' + hook + '"]');
+            }
+            if (!el) return {clicked:false, reason:'button not found'};
+            fire(el);
+            return {clicked:true};
+          `);
+          if (!clickRes || !clickRes.clicked) throw new Error("找不到断点按钮 " + hook + "（内置浏览器桥）。请确认编辑器已加载、且没有模态弹窗遮挡顶栏。");
+          // 轮询画布宽度直到进入目标区间（最多 7 秒，250ms 一次）：比固定 sleep 2.5s 更稳，通常也更快。
+          const rangeB = { desktop: [1001, 1e9], tablet: [751, 1000], mobile: [320, 750] }[device];
+          editorFrame = null;
+          let infoB = null, verifiedB = false, lastErrB = null;
+          const deadlineB = Date.now() + 7000;
+          while (Date.now() < deadlineB) {
+            await new Promise(res => setTimeout(res, 250));
+            try {
+              const frameB = await ensureFrame();
+              infoB = await frameB.evaluate(() => ({
+                width: window.innerWidth,
+                documentDeviceType: window.documentServices.deviceType.get()
+              }));
+            } catch (e) { lastErrB = e; continue; }
+            if (infoB && infoB.width >= rangeB[0] && infoB.width <= rangeB[1]) { verifiedB = true; break; }
+          }
+          if (!infoB) throw new Error("切到断点 " + device + " 后读不到画布状态：" + String((lastErrB && lastErrB.message) || lastErrB || '无响应'));
+          if (!verifiedB) {
+            return ok({ breakpoint: device, canvasWidth: infoB.width, documentDeviceType: infoB.documentDeviceType, verified: false, channel: "inapp-bridge", note: "已点击断点按钮，但 7 秒内画布宽度没有进入 " + device + " 区间 " + rangeB[0] + "-" + rangeB[1] + "（当前 " + infoB.width + "），请检查顶栏状态或调 wix_set_canvas" });
+          }
+          return ok({ breakpoint: device, canvasWidth: infoB.width, documentDeviceType: infoB.documentDeviceType, verified: true, channel: "inapp-bridge" });
+        }
+      }
 
       // 断点按钮在顶栏的 BREAKPOINTS 下拉里，收起时点不到。
       // 旧实现直接 click 固定 selector + 15s 超时，只要面板是收起的就必超时，
@@ -400,7 +566,7 @@ server.tool("wix_status", "检查 CDP 连接、Studio 编辑器与 documentServi
       pageCount: window.documentServices.pages.getPagesData().length,
       lastSave: window.documentServices.getLastSaveInfo ? window.documentServices.getLastSaveInfo() : null
     }));
-    return ok({ cdp: CDP_URL, editorUrl: editorPage.url(), frameUrl: frame.url(), ...info });
+    return ok({ cdp: CDP_URL, editorUrl: editorPage ? editorPage.url() : (EDITOR_URL || 'inapp://in-app-browser'), frameUrl: frame.url(), ...info });
   } catch (e) { return fail(e); }
 });
 
@@ -410,6 +576,8 @@ server.tool(
   { url: z.string().url().optional().describe("编辑器完整 URL；省略则使用默认站点") },
   async ({ url }) => {
     try {
+      const hbOpen = await inappUiReady();
+      if (hbOpen) return fail(new Error("桥模式下不需也不能由 MCP 新开/切换编辑器标签：请直接在豆包内置浏览器里打开目标 Studio 编辑器标签，再按 references/in-app-browser-runbook.md「零」注入客户端。"));
       await connect();
       const target = url || EDITOR_URL;
       if (!target) throw new Error(EDITOR_URL_HINT);
@@ -435,6 +603,8 @@ server.tool(
   { fullPage: z.boolean().optional().describe("是否整页截图，默认视口") },
   async ({ fullPage }) => {
     try {
+      const hbShot = await inappUiReady();
+      if (hbShot) return fail(new Error("wix_screenshot 需要 Playwright/CDP 的像素截图，内置浏览器桥不提供：请用 omni_device_use 的 tab.screenshot()；数据核对用 wix_measure / wix_sections_audit / wix_page_snapshot。"));
       await ensureFrame();
       let b64 = null;
       try {
@@ -2199,7 +2369,7 @@ server.tool("wix_save", "保存草稿（不发布）。", {}, async () => {
       if (r && typeof r.then === 'function') await r;
       await sleep(2500);
       await ds.waitForChangesAppliedAsync();
-      return { saved: true, lastSave: ds.getLastSaveInfo ? ds.getLastSaveInfo() : null };`);
+      return { saved: true, lastSave: ds.getLastSaveInfo ? await ds.getLastSaveInfo() : null };`);
     return ok(res);
   } catch (e) { return fail(e); }
 });
@@ -2736,6 +2906,44 @@ server.tool(
   async ({ canvasWidth }) => {
     try {
       const want = canvasWidth || 1485;
+      const hbCanvas = await inappUiReady();
+      if (hbCanvas) {
+        // 桥模式：top 世界 DOM 点断点/预览宽度控件 + 桥帧回读 innerWidth（不用 Playwright/CDP）
+        const hookC = want <= 750 ? "320-750" : want <= 1000 ? "751-1000" : "1001-up";
+        const measureC = async () => Number(await (await ensureFrame()).evaluate("window.innerWidth"));
+        await topEval(`
+          var hook=${JSON.stringify(hookC)};
+          function fire(el){ el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true})); el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true})); el.click(); }
+          var el=document.querySelector('[data-hook="breakpoint-'+hook+'"]');
+          if (!el || el.offsetParent===null) { var tr=document.querySelector('[data-hook="main-bar-item-BREAKPOINTS"]'); if (tr){ fire(tr); await new Promise(function(r){ setTimeout(r,500); }); } el=document.querySelector('[data-hook="breakpoint-'+hook+'"]'); }
+          if (!el) return {clicked:false};
+          fire(el);
+          return {clicked:true};
+        `).catch(() => null);
+        await new Promise(r => setTimeout(r, 350));
+        let widthC = await measureC().catch(() => 0);
+        if (widthC !== want) {
+          await topEval(`
+            function fire(el){ el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true})); el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true})); el.click(); }
+            var wbtn=document.querySelector('[data-hook="preview-size-width-button"]');
+            if (wbtn) fire(wbtn);
+            await new Promise(function(r){ setTimeout(r,300); });
+            var inp=[].slice.call(document.querySelectorAll('input[data-hook="text-input-tag"]')).find(function(i){ return i.offsetParent!==null; });
+            if (!inp) return {filled:false};
+            var setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
+            setter.call(inp, ${JSON.stringify(String(want))});
+            inp.dispatchEvent(new Event('input',{bubbles:true}));
+            inp.dispatchEvent(new Event('change',{bubbles:true}));
+            await new Promise(function(r){ setTimeout(r,200); });
+            var done=document.querySelector('[data-hook="preview-size-done-button"]');
+            if (done && !done.disabled) { fire(done); return {filled:true, applied:true}; }
+            return {filled:true, applied:false};
+          `).catch(() => null);
+          for (let attempt = 0; attempt < 12; attempt++) { await new Promise(r => setTimeout(r, 500)); const w2 = await measureC().catch(() => widthC); widthC = w2; if (widthC === want) break; }
+        }
+        const convergedC = widthC === want;
+        return ok({ requested: want, canvasWidth: widthC, converged: convergedC, method: "inapp-bridge", channel: "inapp-bridge", hint: convergedC ? null : "画布宽度没到目标值（输入框/对话框可能没生效或被面板遮挡）；可改用 wix_set_breakpoint，量测一律以返回的 canvasWidth 为准" });
+      }
       const frame = await ensureFrame();
       const page = editorPage;
       await page.bringToFront();
@@ -2808,6 +3016,8 @@ server.tool(
   { reload: z.boolean().default(false) },
   async ({ reload }) => {
     try {
+      const hbRe = await inappUiReady();
+      if (hbRe) return fail(new Error("桥模式不支持自动刷新/重开编辑器标签：请手动刷新该编辑器标签 → 再按 references/in-app-browser-runbook.md「零」第 2 步重新注入客户端（桥不用重启）；wix_publish 在桥模式下不会关闭标签。"));
       await connect();
       const ctx = browser.contexts()[0];
       if (!ctx) throw new Error("没有可用的浏览器上下文");
@@ -3007,6 +3217,8 @@ server.tool(
   { componentId: z.string(), padding: z.number().int().min(0).max(200).optional() },
   async ({ componentId, padding }) => {
     try {
+      const hbShotS = await inappUiReady();
+      if (hbShotS) return fail(new Error("wix_shot_section 需要 Playwright/CDP 截图，内置浏览器桥不提供：请用 omni_device_use 的 tab.screenshot()，数据核对用 wix_measure / wix_sections_audit。"));
       const frame = await ensureFrame();
       const page = editorPage;
       const pad = padding === undefined ? 16 : padding;
@@ -3229,6 +3441,15 @@ server.tool(
   {},
   async () => {
     try {
+      const hbSites = await inappUiReady();
+      if (hbSites) {
+        // 桥模式只能看到已注入客户端的编辑器标签（=当前绑定站点），没法像 CDP 那样枚举整个浏览器
+        let pageId = null, meta = null;
+        try { const u = new URL(EDITOR_URL); meta = u.searchParams.get("metaSiteId"); const m = u.pathname.match(/\/studio\/([^/?]+)/); pageId = m ? m[1] : null; } catch (e) { }
+        const eds = (hbSites.clients || []).filter(c => c.site && c.site.length > 20).map(c => ({ url: EDITOR_URL, metaSiteId: c.site, pageId, clientId: c.id, version: c.v, polls: c.polls, source: 'inapp-bridge' }));
+        if (!eds.length && meta) eds.push({ url: EDITOR_URL, metaSiteId: meta, pageId, source: 'inapp-bridge-config' });
+        return ok({ count: eds.length, editors: eds, currentEditorUrl: EDITOR_URL, channel: 'inapp-bridge', note: '桥模式只枚举已注入客户端的标签（不是 CDP 的全浏览器枚举）' });
+      }
       await connect();
       const list = [];
       for (const ctx of browser.contexts()) {
@@ -3951,6 +4172,12 @@ async function uiPage() {
   if (!editorPage || editorPage.isClosed()) throw new Error("编辑器页面不可用，先调用 wix_reopen_editor");
   return editorPage;
 }
+// 内置浏览器桥就绪判定：CDP 未连、桥在跑且有页面客户端 → 返回 health；否则 null。
+// 界面类工具（wix_ui_* / wix_set_canvas）在桥模式下不再依赖 Playwright：改走 top 世界（编辑器外壳主世界）DOM。
+async function inappUiReady() {
+  if (browser && browser.isConnected()) return null;
+  try { const h = await inappHealth(800); return (h && h.hasClient) ? h : null; } catch { return null; }
+}
 
 server.tool(
   "wix_ui_list_hooks",
@@ -3958,8 +4185,8 @@ server.tool(
   { filter: z.string().optional().describe("关键词过滤，如 breakpoint / zoom / close / add") },
   async ({ filter }) => {
     try {
-      const page = await uiPage();
-      const hooks = await page.evaluate((kw) => {
+      // 同一段枚举逻辑：CDP 下 page.evaluate 在编辑器外壳文档跑；桥模式下走 top 世界（编辑器外壳主世界）DOM。
+      const listHooks = (kw) => {
         const out = [];
         const els = document.querySelectorAll("[data-hook]");
         for (const el of els) {
@@ -3980,7 +4207,14 @@ server.tool(
           if (out.length >= 150) break;
         }
         return out;
-      }, filter || "");
+      };
+      const hb = await inappUiReady();
+      if (hb) {
+        const hooks = await topEval(`const kw=${JSON.stringify(filter || '')}; const listHooks=${listHooks.toString()}; return listHooks(kw);`);
+        return ok({ count: hooks.length, filter: filter || null, hooks, channel: 'inapp-bridge' });
+      }
+      const page = await uiPage();
+      const hooks = await page.evaluate(listHooks, filter || "");
       return ok({ count: hooks.length, filter: filter || null, hooks });
     } catch (e) { return fail(e); }
   }
@@ -3997,6 +4231,31 @@ server.tool(
   },
   async ({ hook, selector, text, timeoutMs }) => {
     try {
+      const hb = await inappUiReady();
+      if (hb) {
+        if (!hook && !selector && !text) return fail(new Error("hook / selector / text 至少传一个"));
+        const res = await topEval(`
+          const hook=${JSON.stringify(hook || '')}, selector=${JSON.stringify(selector || '')}, text=${JSON.stringify(text || '')};
+          function fire(el){ el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true})); el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true})); el.click(); }
+          function norm(s){ return String(s||'').replace(/\\s+/g,' ').trim(); }
+          let el=null;
+          if (hook) el=document.querySelector('[data-hook="'+hook+'"]');
+          else if (selector) el=document.querySelector(selector);
+          else if (text) {
+            const all=[...document.querySelectorAll('body *')].filter(function(e){ const r=e.getBoundingClientRect(); if(r.width<4||r.height<4) return false; const st=getComputedStyle(e); if(st.visibility==='hidden'||st.display==='none') return false; return norm(e.textContent).includes(text); });
+            const leaf=all.filter(function(e){ return ![...e.children].some(function(c){ return norm(c.textContent).includes(text); }); });
+            el=leaf[leaf.length-1]||all[all.length-1]||null;
+          }
+          if (!el) return {clicked:false, reason:'not found in editor shell document'};
+          const r=el.getBoundingClientRect();
+          try{ el.scrollIntoView({block:'center', inline:'center'}); }catch(e){}
+          fire(el);
+          return {clicked:true, tag:el.tagName, hook:el.getAttribute('data-hook'), text:norm(el.textContent).slice(0,40), x:Math.round(r.x), y:Math.round(r.y)};
+        `);
+        await new Promise(r => setTimeout(r, 900));
+        if (!res || !res.clicked) return fail(new Error("桥模式（编辑器外壳主世界 DOM）没找到要点的元素；画布 iframe 里的元素要用 wix_eval scope:'canvas'，外壳控件先用 wix_ui_list_hooks 查 data-hook"));
+        return ok({ clicked: { hook: hook || null, selector: selector || null, text: text || null }, element: res, channel: 'inapp-bridge' });
+      }
       const page = await uiPage();
       const to = timeoutMs || 12000;
       let target = null;
@@ -4009,8 +4268,9 @@ server.tool(
       } else {
         return fail(new Error("hook / selector / text 至少传一个"));
       }
-      await page.waitForTimeout(900);
-      return ok({ clicked: { hook: hook || null, selector: selector || null, text: text || null } });
+      const mode = await waitForStudioMode(page, hook, to);
+      if (!mode) await page.waitForTimeout(900);
+      return ok({ clicked: { hook: hook || null, selector: selector || null, text: text || null }, ...mode });
     } catch (e) { return fail(e); }
   }
 );
@@ -4021,6 +4281,25 @@ server.tool(
   { rounds: z.number().int().min(1).max(5).optional() },
   async ({ rounds }) => {
     try {
+      const hb = await inappUiReady();
+      if (hb) {
+        const res = await topEval(`
+          const n=${JSON.stringify(rounds || 3)};
+          const acted=[];
+          const sleep=function(ms){ return new Promise(function(r){ setTimeout(r,ms); }); };
+          function escKey(){ try{ document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true})); document.dispatchEvent(new KeyboardEvent('keyup',{key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true})); }catch(e){} }
+          for (let i=0;i<n;i++){
+            escKey(); await sleep(400);
+            const btns=document.querySelectorAll('[data-hook*="close"], [data-hook*="Close"], [aria-label*="关闭"], [aria-label*="關閉"], [aria-label*="Close"]');
+            let closed=null;
+            for (const b of btns){ const r=b.getBoundingClientRect(); if(r.width>6&&r.height>6){ try{ b.click(); closed=b.getAttribute('data-hook')||b.getAttribute('aria-label')||'close-button'; }catch(e){} break; } }
+            if (closed){ acted.push(closed); await sleep(600); }
+          }
+          const dialogs=[...document.querySelectorAll('[role="dialog"], [data-hook*="modal"]')].filter(function(d){ const r=d.getBoundingClientRect(); return r.width>100&&r.height>80; });
+          return {acted, stillCovered: dialogs.length>0, visibleDialogs: dialogs.length};
+        `);
+        return ok({ ...res, channel: 'inapp-bridge' });
+      }
       const page = await uiPage();
       const n = rounds || 3;
       const acted = [];
@@ -4057,6 +4336,19 @@ server.tool(
   {},
   async () => {
     try {
+      const hb = await inappUiReady();
+      if (hb) {
+        const st = await topEval(`
+          const pick=function(sel){ const el=document.querySelector(sel); if(!el) return null; const r=el.getBoundingClientRect(); return {text:(el.textContent||'').trim().slice(0,60), w:Math.round(r.width), h:Math.round(r.height)}; };
+          let breakpoint=null;
+          for (const el of document.querySelectorAll('[data-hook^="breakpoint-"]')) { if (String(el.className).indexOf('selected')>=0) breakpoint=el.getAttribute('data-hook'); }
+          const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(function(d){ const r=d.getBoundingClientRect(); return r.width>100&&r.height>80; }).length;
+          return { breakpoint, zoom: pick('[data-hook="zoom-value"]'), publishButton: pick('[data-hook*="publish"], [data-hook*="Publish"]'), addSectionButton: pick('[data-hook*="add-section"], [data-hook*="addSection"]'), visibleDialogs: dialogs, hookCount: document.querySelectorAll('[data-hook]').length, url: location.href };
+        `);
+        const canvas = await (await ensureFrame()).evaluate("window.innerWidth").catch(() => null);
+        const { url, ...rest } = st || {};
+        return ok({ ...rest, canvasWidth: canvas, url, channel: 'inapp-bridge' });
+      }
       const page = await uiPage();
       const st = await page.evaluate(() => {
         const pick = (sel) => {
@@ -4095,6 +4387,8 @@ server.tool(
   { fullPage: z.boolean().optional() },
   async ({ fullPage }) => {
     try {
+      const hbShotW = await inappUiReady();
+      if (hbShotW) return fail(new Error("wix_ui_shot_window 需要 CDP 像素截图，内置浏览器桥不提供：请用 omni_device_use 的 tab.screenshot()（整窗/局部均可）。"));
       const page = await uiPage();
       const cdp = await page.context().newCDPSession(page);
       const shot = await cdp.send("Page.captureScreenshot", {
@@ -4119,6 +4413,8 @@ server.tool(
   },
   async ({ files, selector }) => {
     try {
+      const hbFiles = await inappUiReady();
+      if (hbFiles) return fail(new Error("桥模式没有 Playwright，无法给 <input type=file> 塞本地文件（浏览器安全限制）：媒体上传用 wix_media_batch / wix_official_call，或在浏览器里手动选文件。"));
       const page = await uiPage();
       const sel = selector || 'input[type="file"]';
       for (const f of files) {
@@ -4152,11 +4448,65 @@ const official = registerOfficial(server, { z, ok, fail, cfg });
 // ---------------------------------------------------------------------------
 // 逃生舱
 // ---------------------------------------------------------------------------
-server.tool('wix_browser_status','只读查看 Agent、浏览器模式、连接和绑定状态，不启动浏览器。默认内置浏览器；embedded 端点存在即为默认模式。',{},async()=>ok({
- agent:adapter.agent,mode:adapter.mode,source:adapter.source,connected:!!browser?.isConnected(),siteId:identity(EDITOR_URL)?.siteId||null,
- embeddedAvailable:!!process.env.WIX_EMBEDDED_CDP_URL,channel:adapter.mode==='embedded'?'builtin':'cdp',
- editorAttached:!!editorPage&&!editorPage.isClosed(),idleMinutes:Number(process.env.WIX_CDP_IDLE_MINUTES??15)
-}));
+import {bridgeLayout} from './lib/bridge-layout.mjs';
+server.tool('wix_inapp_layout','豆包工作内置浏览器桥一次读取目标站点当前画布，检查文字越界与相交。可传同进程前次 snapshotId 到 compareTo 比较。',{
+ siteId:z.string().uuid(),compareTo:z.string().uuid().optional()
+},async a=>ok(await bridgeLayout(a,inappHealth,inappExec)));
+import {routeIab,wixAudit,iabStatus,iabAccessFields} from './lib/codex-iab.mjs';
+import {routeWorkbuddyIab,analyzeVisibleDom,planIabActions,workbuddyIabStatus,workbuddyIabSchema,workbuddyTabListSchema} from './lib/workbuddy-iab.mjs';
+import {planNative,nativeBatchSchema} from './lib/native-batch.mjs';
+server.tool('wix_native_batch','内置浏览器原生编辑批次。只读比较目标与当前站点、页、标签、断点及宽度，检查纯文本和字体，逐项跳过已完成操作。editor 核对可见文字浮层、选中项和焦点，gallery 按手机原生网格排序，cycles 对照两次编辑前、中、后。返回数据计划，实际操作由授权宿主完成。',nativeBatchSchema(z),async a=>ok(planNative(a)));
+server.tool('wix_responsive_review','批量预检原生文字与实测区块。items 行为 [id,tag,x,y,w,h,font,lineHeight,chars,overflow]，区块内坐标。仅在亲眼核实空图后将图片 id 列入 blankMedia。输出窄图注与图文配对、半屏空白、越界、相交和密集文字提示。单独传 changes 可批量检查原生富文本。',reviewSchema(z),async a=>ok(reviewNative(a)));
+const iabRows=z.array(z.tuple([z.string().max(8),z.string().max(50),z.number(),z.number(),z.number().positive(),z.number().positive(),z.boolean()])).min(1).max(1000);
+server.tool('wix_codex_iab','Codex 内置浏览器宿主路由。可选 audit 仅本地批量分析 [tag,label,x,y,w,h,overflow] 文本框和同宽基线，或只读匹配 IAB 标签，返回下一步，由 cua_repl 执行。只传 Wix 路径与 metaSiteId，去掉会话参数。',{
+ siteId:z.string().uuid().optional(),tabId:z.string().min(1).optional(),...iabAccessFields(z),
+ audit:z.object({width:z.number().positive(),rows:iabRows,baseline:iabRows.optional()}).optional(),
+ tabs:z.array(z.object({id:z.string(),url:z.string()})).max(128).optional()
+},async a=>ok(a.audit?wixAudit(a.audit.rows,a.audit.width,a.audit.baseline):routeIab(a)));
+server.tool('wix_workbuddy_iab','WorkBuddy 内置浏览器（browser-use / mcp__browser__*）宿主路由。只读匹配 browsers_list、browser_info、user_open_tabs / tabs_list 的返回，判断目标站点编辑器标签是否需要 claim、是否为登录页、是否多标签歧义，并归类 browser 错误码（stale_ref、claim_required、origin_not_approved 等）给出下一步。也可传 audit 复用本地几何分析。不访问浏览器、不回显 URL 查询参数或页面文本。',workbuddyIabSchema(z),async a=>{try{return ok(routeWorkbuddyIab(a))}catch(e){return fail(e)}});
+server.tool('wix_iab_snapshot','解析 WorkBuddy 内置浏览器 dom_cua_get_visible_dom 的可见 DOM 快照：按 role/tag/文本筛选可操作节点（node_id），标出原生表单控件类型与保存、发布、删除、支付等风险控件，检测快照是否达到 200 元素 / 20000 字符上限。只读离线，不访问浏览器；node_id 仅对本次快照有效。',{
+ snapshot:z.string().min(1).max(20000),
+ filter:z.object({roles:z.array(z.string().max(24)).max(12).optional(),tags:z.array(z.string().max(24)).max(12).optional(),text:z.string().max(80).optional(),interactiveOnly:z.boolean().optional(),limit:z.number().int().min(1).max(80).optional()}).strict().optional()
+},async a=>{try{return ok(analyzeVisibleDom(a))}catch(e){return fail(e)}});
+const iabKeys=z.union([z.string().min(1).max(200),z.array(z.string().min(1).max(40)).min(1).max(16)]);
+const iabPoint=z.object({x:z.number(),y:z.number()}).strict();
+const iabAction=z.object({
+ type:z.string().min(1).max(24).describe('click | double_click | move | drag | scroll | keypress | type | screenshot'),
+ x:z.number().optional(),y:z.number().optional(),
+ button:z.union([z.enum(['left','middle','right','l','m','r']),z.union([z.literal(1),z.literal(2),z.literal(3)])]).optional(),
+ keypress:iabKeys.optional(),keys:iabKeys.optional(),
+ path:z.array(iabPoint).min(1).max(512).optional(),
+ scroll_x:z.number().optional(),scroll_y:z.number().optional(),
+ text:z.string().max(1000000).optional(),
+ clip:z.object({x:z.number(),y:z.number(),width:z.number(),height:z.number()}).strict().optional(),
+ format:z.enum(['png','jpeg']).optional(),quality:z.number().int().min(1).max(100).optional()
+}).strict();
+server.tool('wix_iab_actions','校验并生成 WorkBuddy 内置浏览器的 cua_execute 批次（坐标 CUA + 截图，超过 100 步自动分块）。可按截图缩放比例把图上坐标换算回原始捕获尺寸（截图被压缩时），并校验 drag 路径、按键组合、clip、文本长度与视口范围。只返回调用计划，不点击、不访问浏览器。',{
+ browserId:z.number().int().min(1).optional(),tabId:z.number().int().min(1).optional(),
+ actions:z.array(iabAction).min(1).max(300),
+ scale:z.object({image:z.object({width:z.number().positive(),height:z.number().positive()}).strict(),capture:z.object({width:z.number().positive(),height:z.number().positive()}).strict()}).strict().optional(),
+ viewport:z.object({width:z.number().positive(),height:z.number().positive()}).strict().optional()
+},async a=>{try{return ok(planIabActions(a))}catch(e){return fail(e)}});
+server.tool('wix_browser_status','只读核对 MCP 版本和通道。宿主内置浏览器（Codex / WorkBuddy 的 iab 模式）不探测独立连接，宿主网站权限与 Wix 登录需分开核对。',{},async()=>{
+ if(hostOnly)return ok(adapter.agent==='workbuddy'?workbuddyIabStatus(VERSION):iabStatus(VERSION));
+ if(adapter.agent==='workbuddy'&&useHostRoute(adapter))return ok(workbuddyIabStatus(VERSION));
+ const h=await inappHealth(800);
+ const cdpOn=!!browser?.isConnected();
+ const viaBridge=!cdpOn&&!!h&&!!h.hasClient;
+ const host=useHostRoute(adapter)&&!cdpOn;
+ return ok({
+  version:VERSION, offlineReview:'wix_responsive_review',nativeBatch:'wix_native_batch',
+  preferredChannel:host?'codex-iab':viaBridge?'builtin-bridge':adapter.mode,
+  connectionScope:'independent-cdp-or-bridge',
+  hostBrowser:adapter.agent==='codex'?{tool:'wix_codex_iab',browser:'iab',directMcp:false,preferred:host,access:'check-with-host',transport:'cua_repl',start:'wix_start_here'}:undefined,
+  agent:adapter.agent,mode:viaBridge?'inapp':adapter.mode,source:viaBridge?'inapp-bridge':adapter.source,connected:cdpOn||viaBridge,
+  siteId:identity(EDITOR_URL)?.siteId||null,
+  embeddedAvailable:!!process.env.WIX_EMBEDDED_CDP_URL,channel:viaBridge?'builtin-bridge':(adapter.mode==='embedded'?'builtin':'cdp'),
+  inappBridge:h?{port:inappPort(),version:h.version||1,hasClient:!!h.hasClient,lastSeenAgoMs:h.lastSeenAgoMs,clients:h.clients||[{id:'(v1 脚本)',site:null}],queued:h.queued,active:h.active||0,inFlight:h.inFlight||0,maxActive:h.maxActive||0}:null,
+  inappHint:host?'Codex 用 wix_codex_iab 复用已核实的宿主标签。connected 仅描述独立连接。切换预览后等待目标画布，离线批量传 wix_responsive_review。':viaBridge?'内置浏览器桥在线（v3 并发模式）：只读工具并发（写工具仍串行 + 跨进程锁，准确度优先）；wix_eval 传 parallel:true 可并发；支持 scope:"top"、wix_set_breakpoint、wix_set_canvas、wix_ui_list_hooks/wix_ui_click/wix_ui_close_overlays/wix_ui_panel_state、wix_sites（桥下走编辑器外壳主世界 DOM）；只有像素截图(wix_screenshot/wix_shot_section/wix_ui_shot_window)和文件选择(wix_ui_set_files)仍需 omni_device_use。每个工具描述末尾的【影响】【风险】【通道】直接说明后果与可用性。':(h&&!h.hasClient?'桥在跑但页面客户端离线（或客户端 token/版本过旧）：在编辑器标签重新注入客户端脚本（references/in-app-browser-runbook.md「零」）。':'桥没起：调用任意 wix_* 工具会自动拉起（也可在 wix_studio/mcp 目录手动 node inapp-bridge.mjs）。'),
+  editorAttached:!!editorPage&&!editorPage.isClosed(),idleMinutes:Number(process.env.WIX_CDP_IDLE_MINUTES??15)
+ });
+});
 server.tool('wix_browser_capabilities','只读检查已配置 CDP 的 Wix 标签及渲染帧能力，不启动、不开页、不切换。',{},async()=>{
  await connect(false);
  const editors=[];
@@ -4175,8 +4525,43 @@ server.tool('wix_browser_release','断开本 MCP 的 CDP 并解除站点绑定�
  if(c){forget(c);await c.close()}
  return ok({released:true});
 });
-server.tool('wix_start_here','START HERE 首次使用或连接失败先调用。只读列出已打开的 Studio 编辑器及下一步参数，不切页、不绑定、不写入。默认连接 Agent 内置浏览器已授权的端点；只有显式传 startEdge:true 才会启动专用 Edge。',{startEdge:z.boolean().optional()},async({startEdge}={})=>{
+server.tool('wix_start_here','START HERE browser=doubao 仅走内置桥；Codex 与 WorkBuddy 的 iab 模式默认由宿主内置浏览器路由（browser=legacy 使用原连接）。其他客户端首次使用或连接失败先调用。只读列出已打开的 Studio 编辑器及下一步参数，不切页、不绑定、不写入。WorkBuddy 下可传 browserId 与 user_open_tabs/tabs_list 的返回（tabs），由 wix_workbuddy_iab 给出 claim/inspect/openEditor 等下一步。默认连接 Agent 内置浏览器已授权的端点；没有端点时看内置浏览器桥；只有显式传 startEdge:true 才会启动专用 Edge。',{
+  startEdge:z.boolean().optional(),browser:z.enum(['iab','legacy','doubao']).optional(),siteId:z.string().uuid().optional(),
+ tabs:workbuddyTabListSchema(z).optional(),
+ tabId:z.union([z.number().int().min(1),z.string().min(1).max(128)]).optional(),...iabAccessFields(z),
+ browserId:z.number().int().min(1).optional(),claimedOnly:z.boolean().optional()
+},async({startEdge,browser:requested,siteId,tabs,tabId,hostAccess,accessIssue,browserId,claimedOnly}={})=>{
   try{
+    if(hostOnly&&(startEdge||requested&&requested!=='iab'))throw Error('当前进程仅使用宿主内置浏览器（'+(adapter.agent==='workbuddy'?'WorkBuddy':'Codex')+'）。未切换通道。');
+    if((tabs||tabId||hostAccess||accessIssue||browserId||claimedOnly)&&!useHostRoute(adapter,{browser:requested,startEdge}))throw Error('宿主标签清单只用于 browser=iab，未切换其它通道');
+    if(requested==='doubao'){
+      if(startEdge)throw Error('doubao 与 startEdge 不能同时指定');
+      const h=await ensureInappBridge(3500);
+      const clients=(h?.clients||[]).filter(c=>siteId&&c.site===siteId);
+      const connected=clients.length===1&&!browser?.isConnected();
+      return ok({channel:'builtin-bridge',connected,clients,siteId,next:!siteId?'needSiteId':browser?.isConnected()?'CDP 已连接，请使用独立豆包 MCP 进程':clients.length>1?'selectTab':connected?'wix_inapp_layout':'检查内置桥客户端，未切换 Edge'});
+    }
+    if(useHostRoute(adapter,{browser:requested,startEdge})){
+      if(startEdge)throw Error('iab 与 startEdge 不能同时指定');
+      const wb=adapter.agent==='workbuddy';
+      const route=wb?routeWorkbuddyIab({siteId,browserId,tabId,tabs,hostAccess,accessIssue,claimedOnly}):routeIab({siteId,tabs,tabId,hostAccess,accessIssue});
+      return ok({...route,version:VERSION,nativeBatch:'wix_native_batch',review:'wix_responsive_review',
+        next:route.next??(route.blocked?route.recovery.next:
+          route.action==='listTabs'?(wb?'先调用 mcp__browser__browsers_list 与 mcp__browser__browser_info 确认内置浏览器，再用 mcp__browser__user_open_tabs 列出标签，把返回数组原样传给 wix_workbuddy_iab。':'使用宿主列出已授权标签，去掉会话参数后将 tabs 一并传回。'):
+          route.action==='inspectEditor'?(wb?'复用匹配的受控标签，先核对可见的站点、页面、断点与画布宽度，再用 dom_cua_get_visible_dom + wix_iab_snapshot。':'复用匹配的标签，确认可见的站点、页面、画布宽度后调用 wix_native_batch。'):route.action)});
+    }
+    // 内置浏览器桥在线（页面客户端已注入）就直接返回桥状态，不去连 CDP。桥没起会自动拉起。
+    const bridge=await ensureInappBridge(3500);
+    if(bridge&&bridge.hasClient){
+      return ok({
+        mode:'inapp',channel:'builtin-bridge',connected:true,siteId:identity(EDITOR_URL)?.siteId||null,
+        inappBridge:{port:inappPort(),version:bridge.version||3,hasClient:true,lastSeenAgoMs:bridge.lastSeenAgoMs,clients:bridge.clients||[]},
+        targets:[],
+        next:'已通过内置浏览器桥连上编辑器（v3：只读工具并发、写工具串行防冲突）：直接调用 wix_* 工具即可（走 dsEval 的读写/快照/量测、wix_eval scope:"top"、wix_set_breakpoint、wix_set_canvas、wix_ui_* 界面操作都可用；wix_eval 并发要传 parallel:true）。每个工具描述末尾的【影响】【风险】【通道】写明了后果与可用性；只有像素截图/选文件仍需 omni_device_use。',
+        nativeFirst:nativeAdvice+' '+limitationHelp,
+        layout:'wix_list_components({pageId}) → wix_page_snapshot({pageId}) → 修改 → wix_set_breakpoint({device}) 复量 → wix_save({confirm:true})。发布需另外授权。'
+      });
+    }
     await connect(startEdge ?? false);
     const targets=[];
     for(const page of browser.contexts().flatMap(c=>c.pages())){
@@ -4210,24 +4595,26 @@ server.tool('wix_start_here','START HERE 首次使用或连接失败先调用。
 });
 registerStudio({server,z,ok,fail,official,state:STATE_DIR,dsEval,uiPage,ensureFrame,FS_HELPERS,connect,setSession:url=>{EDITOR_URL=url;editorFrame=null;editorPage=null},
   site:()=>identity(EDITOR_URL)?.siteId,
-  activeSite:async()=>{await ensureFrame();const id=identity(editorPage.url())?.siteId;
+  activeSite:async()=>{await ensureFrame();const id=identity(editorPage?editorPage.url():EDITOR_URL)?.siteId;
     if(!id)throw Error('请指定带 metaSiteId 的编辑器');return id}
 });
 
 server.tool(
   "wix_eval",
-  "在 Studio 编辑器渲染帧内执行任意 async JS，ds 为 documentServices。用于扩展未封装的原生能力。不可借此绕过文字结构检查或直接注入样式。\ncode 传函数体（如 `return ds.pages.getCurrentPageId();`）；也接受箭头函数或 function 形式（如 `() => {...}`、`async () => {...}`），工具会自动改为立即执行，不会出现「定义了但没调用」而静默返回 null 的情况。",
-  { code: z.string().describe("函数体代码，可 return 一个可序列化值；也接受 () => {...} 形式") },
-  async ({ code }) => {
+  "在 Studio 编辑器渲染帧内执行任意 async JS，ds 为 documentServices。用于扩展未封装的原生能力。不可借此绕过文字结构检查或直接注入样式。\ncode 传函数体（如 `return ds.pages.getCurrentPageId();`）；也接受箭头函数或 function 形式（如 `() => {...}`、`async () => {...}`），工具会自动改为立即执行，不会出现「定义了但没调用」而静默返回 null 的情况。\nscope:\"top\" 改在编辑器外壳主世界执行（document 是编辑器页面外壳，没有 ds），用于顶栏按钮/外壳 DOM——内置浏览器桥用 mode:top 执行。",
+  { code: z.string().describe("函数体代码，可 return 一个可序列化值；也接受 () => {...} 形式"), scope: z.enum(["canvas", "top"]).optional().describe("canvas（默认）= 画布渲染帧（有 ds）；top = 编辑器外壳主世界（顶栏/外壳 DOM，无 ds）"), parallel: z.boolean().optional().describe("仅内置浏览器桥模式有效：true 时本次 wix_eval 可与其它请求并发执行（不走串行锁）；默认 false 串行。只在代码只读或与并发请求互不冲突时传 true。") },
+  async ({ code, scope, parallel }) => {
     try {
       // 兼容三种写法：函数体 / 纯函数值 `() => {...}` / 已调用的 IIFE `(() => {...})()`。
       // 关键点：用户自己写了尾随 `()` 时绝不能再包一层调用，否则报 `is not a function`。
       const { body, mode } = normalizeEvalCode(code);
-      const res = await dsEval(body);
+      const usingTop = scope === "top";
+      const res = usingTop ? await topEval(body) : await dsEval(body);
       if (res === undefined || res === null) {
         return ok({
           value: res === undefined ? null : res,
           evalMode: mode,
+          scope: usingTop ? "top" : "canvas",
           warning: "表达式没有返回值。函数体和箭头函数都需要显式 return。" +
             "（本工具已自动识别 () => {...} 与 (() => {...})() 两种写法）"
         });

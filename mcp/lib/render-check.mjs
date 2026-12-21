@@ -64,6 +64,7 @@ export async function breakpointEdit(ds,ref,pageId,a,plan=null,restore=false){
 
 export async function mediaReady({componentId,timeoutMs=3000}){
   const start=Date.now();
+  const slowImages=new Set();
   let last,stable=0;
   for(;;){
     const root=document.getElementById(componentId);
@@ -81,8 +82,9 @@ export async function mediaReady({componentId,timeoutMs=3000}){
     stable=key===last?stable+1:0;
     last=key;
     const elapsed=Date.now()-start;
+    if(elapsed>=3000)for(const id of pendingImages)slowImages.add(id);
     const ready=stable>=3&&!pendingImages.length&&document.fonts?.status!=='loading'&&(!missingImages.length||elapsed>=750);
-    if(ready||elapsed>=timeoutMs)return {pendingImages,missingImages,elapsed,settled:ready};
+    if(ready||elapsed>=timeoutMs)return {pendingImages,missingImages,slowImages:[...slowImages],elapsed,settled:ready};
     await new Promise(resolve=>setTimeout(resolve,100));
   }
 }

@@ -84,8 +84,9 @@ test('register all extension tools using real zod schemas',async()=>{
  const names=[];
  registerStudio({server:{tool:(n,d,s)=>{z.object(s);names.push(n)}},z,state:'.'});
  assert.ok(names.includes('wix_text_edit_check'));
- assert.equal(names.length,43);
- assert.equal(new Set(names).size,43);
+ for(const name of ['wix_gallery_reflow','wix_native_select','wix_edit_roundtrip','wix_preview_review'])assert.ok(names.includes(name));
+ assert.equal(names.length,47);
+ assert.equal(new Set(names).size,names.length);
 });
 import {patch,planRows,reverse,requestBody} from '../lib/cms-patch.mjs';
 import fs from 'node:fs';
@@ -389,7 +390,21 @@ test('section layout retains non-target fields and no-op filters',()=>{
  assert.deepEqual(sectionPlan(rules,[{variant:'desktop',value:x.after}]),[]);
  assert.throws(()=>sectionPlan(rules,[{variant:'desktop',value:null}]));
 });
-import {settled,waitStable} from '../lib/persistence.mjs';
+import {settled,waitStable,readSaveState} from '../lib/persistence.mjs';
+test('missing apply flag requires an awaited save timestamp, DOM success and stable flush',async()=>{
+ let seq=1
+ const ds={getAutoSaveInfo:()=>({lastTransactionId:seq,actionsCount:0}),transactions:{isRunningAny:()=>false},
+   waitForChangesAppliedAsync:async()=>{},getLastSaveInfo:async()=>({date:new Date()})}
+ const snapshot=await readSaveState(ds)
+ assert.equal(settled(snapshot),false)
+ const good={...snapshot,uiSaved:true}
+ assert.equal(settled(good),true)
+ for(const v of [{changesApplied:false},{flushed:false},{savedAt:null},{actionsCount:1},{running:true},{uiSaved:false},{changesApplied:true,uiSaved:false}])
+   assert.equal(settled({...good,...v}),false)
+ assert.equal((await readSaveState({...ds,getLastSaveInfo:async()=>null})).saved,false)
+ const racing=await readSaveState({...ds,waitForChangesAppliedAsync:async()=>{seq++}})
+ assert.equal(settled({...racing,uiSaved:true}),false)
+})
 test('save verification waits for four consecutive quiet checks',async()=>{
  const clean={saved:true,transaction:'1',changesApplied:true,actionsCount:0};
  let n=0;
@@ -431,6 +446,19 @@ checkRender('frame: distinguish pending and broken images, flag tiny button labe
  strictRender.equal(status.missingImages.length,1);
  strictRender.equal((await run(renderedStyle)('c')).smallText,true);
 });
+
+checkRender('a slow preview image is distinguished from a failed or pending download',async()=>{
+ let now=0
+ const img={currentSrc:'image',get complete(){return now>=3600},get naturalWidth(){return this.complete?310:0},
+   closest:()=>({id:'picture'}),getBoundingClientRect:()=>({width:310,height:160,top:40,bottom:200})}
+ const doc={getElementById:()=>({getBoundingClientRect:()=>({width:310,height:340}),querySelectorAll:()=>[img]})}
+ const run=Function('document','innerHeight','Date','setTimeout','return ('+mediaReady.toString()+')')(doc,600,{now:()=>now},(cb,ms)=>{now+=ms;cb()})
+ const result=await run({componentId:'section',timeoutMs:6500})
+ strictRender.equal(result.settled,true)
+ strictRender.deepEqual(result.slowImages,['picture'])
+ strictRender.deepEqual(result.pendingImages,[])
+ strictRender.deepEqual(result.missingImages,[])
+})
 
 import {idleLease,mayStart} from '../lib/session.mjs';
 test('CDP recovery honors explicit and environmental settings',()=>{
@@ -474,7 +502,11 @@ test('built-in browser is the default channel',()=>{
 test('Windows CDP operations exclude competing clients',{skip:process.platform!=='win32'},async()=>{
  const key='test-'+process.pid;
  const free=await reserve(key);
- try{await assert.rejects(reserve(key))}finally{free()}
+ try{await assert.rejects(reserve(key,{waitMs:0}))}finally{free()}
+ // 排队等锁：占着锁 400ms 后释放，等待方应拿到锁而不是直接失败
+ const held=await reserve(key); setTimeout(()=>held(),400);
+ const t0=Date.now(); const again=await reserve(key,{waitMs:3000}); again();
+ assert.ok(Date.now()-t0>=350, 'reserve waited for the lock');
  (await reserve(key))();
 });
 

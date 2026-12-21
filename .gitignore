@@ -11,6 +11,9 @@ mcp/wix-upload.mjs
 mcp/wix-upload2.mjs
 mcp/wix-net-probe.mjs
 
+# WorkBuddy 工作区元数据（项目记忆、本地会话）
+.workbuddy-ai/
+
 # 编辑器
 .vscode/
 .idea/

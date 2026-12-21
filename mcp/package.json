@@ -1,7 +1,7 @@
 {
   "name": "wix-studio-mcp",
-  "version": "2.4.0",
-  "description": "MCP server that drives the Wix Studio editor through its internal documentServices API — Agent built-in browser by default, dedicated Edge via CDP when explicitly enabled — and aggregates the official Wix MCP (OAuth) into the same process.",
+  "version": "2.10.0",
+  "description": "MCP server that drives the Wix Studio editor through its internal documentServices API over CDP or the Doubao in-app bridge, routes host-controlled built-in browsers (WorkBuddy browser-use / Codex IAB) with offline DOM and action-batch analysis, and aggregates the official Wix MCP (OAuth) into the same process.",
   "type": "module",
   "main": "server.js",
   "bin": {
@@ -28,11 +28,12 @@
   "homepage": "https://github.com/dae2321/WIX-Studio-MCP#readme",
   "scripts": {
     "start": "node server.js",
-    "test:offline": "node --test tests/reliability.test.mjs tests/inline-style.test.mjs",
+    "test:offline": "node --test tests/reliability.test.mjs tests/inline-style.test.mjs tests/codex-iab.test.mjs tests/workbuddy-iab.test.mjs tests/bridge-layout.test.mjs tests/responsive-review.test.mjs tests/native-batch.test.mjs",
     "tools": "node cli.mjs list",
     "login": "node oauth-login.mjs",
     "test": "npm run test:offline && node tests/check-docs.mjs .. && node cli.mjs list",
-    "test:production-browser": "node tests/production-browser.mjs", "test:live": "node tests/selftest-all.mjs",
+    "test:production-browser": "node tests/production-browser.mjs",
+    "test:live": "node tests/selftest-all.mjs",
     "test:eng": "node selftest-eng.mjs",
     "test:log": "node selftest-log.mjs",
     "test:retry": "node selftest-retry.mjs",

@@ -1,18 +1,33 @@
 # WIX Studio MCP
 
-## 2.3 原生可编辑性
+## 2.10 WorkBuddy 内置浏览器（browser-use）
+
+WorkBuddy 的内置浏览器通过 `browser-use` 插件的 `mcp__browser__*` 工具暴露：标签生命周期（`browsers_list` → `browser_info` → `user_open_tabs` → `tabs_claim` → `tabs_finalize`）、可见 DOM 快照（`dom_cua_get_visible_dom`，快照级 `node_id`）、DOM 操作（点击/双击/输入/按键/滚动/原生表单赋值）、坐标 CUA、截图和 `cua_execute` 批量（1–100 步）。它没有任意 JS 求值，也没有 CDP 端点，所以 MCP 以「宿主路由 + 离线分析」方式接入：
+
+- 在 MCP 配置里设 `WIX_AGENT=workbuddy`、`WIX_BROWSER_MODE=iab`，`wix_browser_status` 返回 `channel:"workbuddy-iab"`、`hostBrowser.transport:"mcp__browser__*"`；本进程不连 CDP、不起桥、不启动 Edge。
+- `wix_workbuddy_iab`：只读匹配浏览器/标签，判断是否需要 `claim`、是否登录页、是否多标签歧义、是否站点不符，并把 27 个 browser 错误码（`stale_ref`、`claim_required`、`origin_not_approved`、`deadline_exceeded` 等）归类成恢复动作；支持 `audit` 复用几何分析。
+- `wix_iab_snapshot`：解析 `dom_cua_get_visible_dom` 快照，按 role/tag/文本筛选可操作 `node_id`，标出原生表单控件与 `save`/`publish`/`delete`/`payment` 等风险控件，检测 200 元素 / 20000 字符上限。
+- `wix_iab_actions`：校验并生成 `cua_execute` 批次（>100 步自动分块），按截图压缩比例把图上坐标换算回 CSS 像素，校验按键、拖拽路径、`clip`、视口与文本长度。
+
+依赖 `dsEval` 的工具在 WorkBuddy IAB 模式不可用；`wix_native_batch`、`wix_validate_rich_text`、`wix_responsive_review({changes})`、`wix_cms_*`、`wix_media_batch`、`wix_official_*` 仍可用。完整流程、错误码表和边界见 [WorkBuddy 内置浏览器手册](skill/references/workbuddy-iab.md)。
+
+## 2.9 原生编辑与预览检查
+
+用户指定专用 Edge 时设 `WIX_BROWSER_MODE=edge`，用 `wix_start_here` 的 legacy 通道确认同一站点，再用 `wix_bootstrap` 绑定。Codex 内置浏览器、WorkBuddy 内置浏览器和豆包内置桥继续各用自己的通道。详见 [通道与检查流程](skill/SKILL.md)。
+
+在已绑定的 Edge 中，`wix_native_select` 等目标位置稳定后选中组件，`wix_gallery_reflow` 预检手机三图网格，在确认后使用 Wix 原生面板调整。用 `wix_edit_roundtrip` 两次进入并退出原生文字编辑器。切入 Wix 预览再用 `wix_preview_review` 批量检查区段、文字背景和图片，可按区段保存截图。详见 [原生批次和预览](skill/references/native-batch.md)。
 
 默认使用可视化原生组件、布局和动画。用 wix_validate_rich_text 检查单个文字内容，wix_page_audit 查找现有风险。wix_text_edit_check 先采集 pageId，再在同一个进程传入 pageId 和 baselineId 检查实际编辑退出前后的变化。不要用两个独立 CLI 进程比对。结构检查不执行双击，不能代替人工或界面操作验证。新增 CSS、识别到的脚本动效或特殊混排须填写 nativeLimitation 说明原生能力的具体限制。它独立于 force，恢复和通用调试接口不属于结构拦截范围。
 
-**Drive the Wix Studio editor from an AI agent.** 141 MCP tools that read and write real pages, sections, responsive layout, breakpoints and CSS — through the editor's own internal API.
+**Drive the Wix Studio editor from an AI agent.** The server exposes 152 MCP tools for pages, native components, responsive layout, browser controls and verification.
 
 [![WIX Studio MCP — hero](docs/preview.png)](https://dae2321.github.io/WIX-Studio-MCP/)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org)
 [![MCP](https://img.shields.io/badge/MCP-compatible-blue.svg)](https://modelcontextprotocol.io)
-[![Tools](https://img.shields.io/badge/tools-141-informational.svg)]()
-[![Version](https://img.shields.io/badge/version-2.4.0-blue.svg)]()
+[![Tools](https://img.shields.io/badge/tools-152-informational.svg)]()
+[![Version](https://img.shields.io/badge/version-2.10.0-blue.svg)]()
 
 ```bash
 git clone https://github.com/dae2321/WIX-Studio-MCP.git && cd WIX-Studio-MCP/mcp && npm install
@@ -30,7 +45,7 @@ git clone https://github.com/dae2321/WIX-Studio-MCP.git && cd WIX-Studio-MCP/mcp
 
 | | |
 |---|---|
-| **141 tools** | 128 editor + 5 official + 8 local |
+| **152 tools** | Use `node mcp/cli.mjs list` to check the running package |
 | **Layout writes** | `responsiveLayout` — the only path that actually moves things |
 | **Breakpoints** | Desktop / tablet / mobile, with pin-state handling |
 | **Safety** | Every write snapshots to disk first; publishing gated by 6-check preflight |
@@ -52,7 +67,8 @@ git clone https://github.com/dae2321/WIX-Studio-MCP.git && cd WIX-Studio-MCP/mcp
 | **编辑器通道** | 128 | 页面、区块、组件、响应式布局、断点布局与样式、`global.css`、Velo 代码、发布 |
 | **官方通道** | 5 个通用入口（枚举 + 调用 + 授权三项） | CMS、商品、媒体、站点信息、Wix REST |
 | 本地分析 | 8 | 项目检查、HTML 提取、截图比对、会话绑定、富文本校验 |
-| **合计** | **141** | |
+| 原生核验与宿主通道 | 11 | 浏览器路由（Codex / WorkBuddy）、可见 DOM 解析、CUA 批次、原生批次、移动端网格、编辑核验和可见预览 |
+| **合计** | **152** | |
 
 ### 能力一览
 
@@ -75,7 +91,8 @@ git clone https://github.com/dae2321/WIX-Studio-MCP.git && cd WIX-Studio-MCP/mcp
 
 ### 1. 前置条件
 
-- **Agent 内置浏览器（默认通道）**：在豆包内置浏览器里打开并登录 Wix Studio 编辑器
+- **WorkBuddy 内置浏览器（browser-use）**：在 WorkBuddy「设置 > Agent > 浏览器控制」开启 Browser Use，内置浏览器打开并登录 Wix Studio 编辑器；MCP 配置里设 `WIX_AGENT=workbuddy`、`WIX_BROWSER_MODE=iab`
+- **豆包内置浏览器（默认注入桥）**：在豆包内置浏览器里打开并登录 Wix Studio 编辑器
 - **Edge（可选）**：只有显式启用 Edge 通道时，才用远程调试模式启动并登录 Wix
 - **Node.js** >= 18
 
@@ -122,13 +139,29 @@ $env:WIX_EDITOR_URL = "https://<站点名>.editor.wix.com/studio/<pageId>?metaSi
 }
 ```
 
+在 **WorkBuddy** 中使用内置浏览器时，加上宿主环境变量（改完重启 MCP 进程）：
+
+```json
+{
+  "mcpServers": {
+    "wix-studio": {
+      "command": "node",
+      "args": ["D:/path/to/WIX-Studio-MCP/mcp/server.js"],
+      "env": { "WIX_AGENT": "workbuddy", "WIX_BROWSER_MODE": "iab" }
+    }
+  }
+}
+```
+
 ### 5. 验证连接
 
 ```
 wix_browser_status
 ```
 
-默认应返回 `mode:"embedded"`、`connected:true`、`embeddedAvailable:true`。若 `mode` 是 `edge`/`cdp` 且 `embeddedAvailable:false`，说明客户端没给内置浏览器端点：改用技能里的注入法（`references/in-app-browser-runbook.md`），或显式启用 Edge 通道。
+- **WorkBuddy 内置浏览器**：应返回 `agent:"workbuddy"`、`mode:"iab"`、`channel:"workbuddy-iab"`、`hostBrowser.transport:"mcp__browser__*"`。`connected:false` 只表示本进程不连独立浏览器；按 `skill/references/workbuddy-iab.md` 用 `mcp__browser__*` 操作，MCP 侧用 `wix_workbuddy_iab` / `wix_iab_snapshot` / `wix_iab_actions`。
+- **Codex 内置浏览器**：`WIX_AGENT=codex` + `WIX_BROWSER_MODE=iab`，返回 `channel:"codex-iab"`，用 `wix_codex_iab` 路由。
+- **豆包 / embedded 端点**：应返回 `mode:"embedded"`、`connected:true`、`embeddedAvailable:true`。若 `mode` 是 `edge`/`cdp` 且 `embeddedAvailable:false`，说明客户端没给内置浏览器端点：改用技能里的注入法（`references/in-app-browser-runbook.md`），或显式启用 Edge 通道。
 
 ---
 
@@ -140,12 +173,14 @@ wix_browser_status
 
 | 顺序 | 条件 | 模式 | 说明 |
 |---|---|---|---|
-| 1 | 显式 `WIX_BROWSER_MODE=edge\|cdp\|embedded` | 按指定 | 最高优先级，强制通道 |
-| 2 | 客户端提供 `WIX_EMBEDDED_CDP_URL` | `embedded` | 默认直连内置浏览器授权端点 |
-| 3 | 没有上述端点，CDP 地址为本机 9222 | `edge` | 专用 Edge，需 `startEdge:true` 或 `WIX_AUTO_EDGE=1` 才启动 |
-| 4 | 其他 | `cdp` | 使用 `WIX_CDP_URL` 指向的任意调试端点 |
+| 1 | 显式 `WIX_BROWSER_MODE=iab` + `WIX_AGENT=workbuddy` | `iab` | WorkBuddy 内置浏览器：只走宿主 `mcp__browser__*`，不连 CDP/桥，不启动 Edge |
+| 2 | 显式 `WIX_BROWSER_MODE=iab` + `WIX_AGENT=codex` | `iab` | Codex 内置浏览器：只走宿主 `cua_repl`，不连 CDP/桥 |
+| 3 | 显式 `WIX_BROWSER_MODE=edge\|cdp\|embedded` | 按指定 | 最高优先级，强制通道 |
+| 4 | 客户端提供 `WIX_EMBEDDED_CDP_URL` | `embedded` | 默认直连内置浏览器授权端点 |
+| 5 | 没有上述端点，CDP 地址为本机 9222 | `edge` | 专用 Edge，需 `startEdge:true` 或 `WIX_AUTO_EDGE=1` 才启动 |
+| 6 | 其他 | `cdp` | 使用 `WIX_CDP_URL` 指向的任意调试端点 |
 
-拿不到 `embedded` 端点时，内置浏览器仍可按技能的注入法作业（`skill/references/in-app-browser-runbook.md`），不需要启动 Edge。
+拿不到 `embedded` 端点时，内置浏览器仍可按技能的注入法作业（`skill/references/in-app-browser-runbook.md`），不需要启动 Edge。WorkBuddy 内置浏览器按 `skill/references/workbuddy-iab.md` 作业；Codex 内置浏览器按 `skill/references/host-layout.md` 作业。
 
 ### 编辑器地址
 
@@ -397,6 +432,11 @@ WIX-Studio-MCP/
 │  │  ├─ retry.mjs         # 指数退避 + 可重试错误判定
 │  │  ├─ respond.mjs       # ok/fail 封装、wrapTools 统一埋点
 │  │  ├─ wix-helpers.mjs   # lineDiff、frameOffset、CSS_READ_BODY
+│  │  ├─ browser-profile.mjs # 通道判定：embedded / Edge / CDP / 宿主 iab
+│  │  ├─ codex-iab.mjs     # Codex 内置浏览器路由与匿名几何审计
+│  │  ├─ workbuddy-iab.mjs # WorkBuddy 内置浏览器路由、错误恢复、可见 DOM 解析、cua_execute 批次
+│  │  ├─ native-batch.mjs  # 原生编辑批次预检（不访问浏览器）
+│  │  ├─ inapp-bridge.mjs  # 豆包内置浏览器注入桥（长轮询队列）
 │  │  └─ official.mjs      # 官方 MCP 聚合：OAuth、连接复用、工具注册
 │  ├─ oauth-login.mjs      # 进程外 OAuth
 │  ├─ tests/               # 自测脚本
@@ -415,6 +455,9 @@ WIX-Studio-MCP/
       ├─ compat-cheatsheet.md        # 编译器行为与 API 限制（最常查）
       ├─ dashboard-capabilities.md   # 后台入口实测清单
       ├─ editor-ide-map.md
+      ├─ host-layout.md              # Codex 内置标签与批量审查
+      ├─ in-app-browser-runbook.md   # 豆包内置浏览器注入桥手册
+      ├─ workbuddy-iab.md            # WorkBuddy 内置浏览器（browser-use）手册
       ├─ layout-and-style.md
       ├─ official-mcp.md
       ├─ official-plugin.md

@@ -69,6 +69,17 @@ export function checkVisualCode(path,before,after,reason){
   }
 }
 
+// Wix reserialises simple inline declarations on blur. Never trim content,
+// rewrite link targets, or discard actual declarations when checking drift.
+export function tidyWixAttributes(html){
+  return html.replace(/(<(?:span|h[1-6]|p)\b[^<>]*?\sstyle=")([a-zA-Z0-9:,\. #;%-]+)(")/gi,
+    (all,prefix,style,q)=>prefix+style.replace(/;\s*/g,';').replace(/;$/,'')+q)
+    .replace(/(<\/span><br \/>)\r?\n(?=<span class="wixui-rich-text__text")/g,'$1')
+    // Only convert punctuation within text runs. A change in an attribute
+    // (including a link), a space or a literal escaped entity must stay visible.
+    .replace(/>[^<]*(?=<)/g,run=>run.replace(/&(middot|ndash|rsquo|lsquo|mdash);/g,
+      (_,name)=>({middot:'·',ndash:'–',rsquo:'’',lsquo:'‘',mdash:'—'})[name]))
+}
 export function compareTextState(before,now){
   if(before.siteId!==now.siteId||before.pageId!==now.pageId||before.width!==now.width)
     throw Error('请在同一站点、页面和画布宽度下复查');

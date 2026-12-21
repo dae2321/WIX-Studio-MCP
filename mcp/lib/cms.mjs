@@ -15,7 +15,15 @@ export function client(official,siteId){
     });
     const raw=res.content.filter(c=>c.type==='text').map(c=>c.text).join('\n');
     if(raw.includes('WDE0110')&&/failed|error/i.test(raw.slice(0,100)))throw Error('WDE0110: 请先在目标站点安装 Wix CMS');
-    if(!res.isError)try{return JSON.parse(raw.replace(/^Wix Site API call successful:\s*/,''))}catch{}
+    if(!res.isError){
+      let j;try{j=JSON.parse(raw.replace(/^Wix Site API call successful:\s*/,''))}catch{}
+      if(j&&typeof j==='object'){
+        // 2026-12-21: 官方 CallWixSiteAPI 返回外层包了 {ok,status,data}
+        if(j.ok===true&&j.data&&typeof j.data==='object')return j.data;
+        if(j.ok===false||j.error)throw Error('Wix CMS API error: '+JSON.stringify(j.error||j.status||j).slice(0,200));
+        return j;
+      }
+    }
     throw Error('Wix CMS response invalid: '+(raw.match(/WDE\d+|\b[45]\d\d\b/)?.[0]||'unknown'));
   };
 }
