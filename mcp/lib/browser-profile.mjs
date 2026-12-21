@@ -12,9 +12,8 @@ export function profile(env, fallback){
  const explicit=env.WIX_BROWSER_MODE;
  if(explicit==='iab'){
    // 宿主内置浏览器只由宿主控制：不要求也不推断任何 CDP 端点。
-   if(agent==='codex')return {agent,mode:'iab',url:null,dedicated:false,source:'env',key:'codex-iab'};
    if(agent==='workbuddy')return {agent,mode:'iab',url:null,dedicated:false,source:'env',key:'workbuddy-iab'};
-   throw Error('WIX_BROWSER_MODE=iab 仅用于已声明 WIX_AGENT=codex 或 WIX_AGENT=workbuddy 的宿主内置浏览器');
+   throw Error('WIX_BROWSER_MODE=iab 仅用于 WIX_AGENT=workbuddy 的宿主内置浏览器');
  }
  if(explicit&&!['edge','embedded','cdp'].includes(explicit))throw Error('未知 WIX_BROWSER_MODE');
  const embedded=env.WIX_EMBEDDED_CDP_URL||'';

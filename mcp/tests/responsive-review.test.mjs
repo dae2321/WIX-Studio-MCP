@@ -8,18 +8,19 @@ const gallery=[9,134,259].flatMap((x,i)=>[
   ['i'+i,'IMG',x,326,107,67,10,0,0,false],
   ['p'+i,'P',x,407,107,68,15,23,42,false]
 ])
-test('Codex routing, status and validation require no bridge or browser lock',()=>{
-  const a={agent:'codex',mode:'edge'}
-  for(const n of ['wix_codex_iab','wix_browser_status','wix_validate_rich_text','wix_responsive_review','wix_start_here'])
+test('WorkBuddy host routing, status and validation require no bridge or browser lock',()=>{
+  const a={agent:'workbuddy',mode:'iab',source:'env'}
+  for(const n of ['wix_workbuddy_iab','wix_iab_snapshot','wix_iab_actions','wix_browser_status','wix_validate_rich_text','wix_responsive_review','wix_start_here'])
     assert.ok(offlineTool(n,{},a))
   assert.equal(offlineTool('wix_set_text',{},a),false)
   assert.equal(offlineTool('wix_start_here',{browser:'doubao'},a),false)
   assert.equal(useHostRoute(a,{browser:'legacy'}),false)
   assert.equal(useHostRoute(a,{startEdge:true}),false)
   assert.equal(useHostRoute({...a,mode:'embedded'}),false)
-  assert.equal(useHostRoute({...a,source:'env'}),false)
+  assert.equal(useHostRoute({...a,source:'env'}),true)
   assert.equal(useHostRoute({...a,source:'env'},{browser:'iab'}),true)
   assert.equal(useHostRoute({agent:'generic'},{browser:'iab'}),true)
+  assert.equal(useHostRoute({agent:'codex',mode:'cdp',source:'default'}),false)
 })
 test('pair images with captions by position, including non-DOM ordering',()=>{
   const r=check({sections:[section(gallery.slice().reverse())]}).sections[0]

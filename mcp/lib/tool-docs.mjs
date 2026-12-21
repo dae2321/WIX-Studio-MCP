@@ -10,7 +10,6 @@ export const LEGEND =
 // c: R=桥可用·只读并发  W=桥可用·写/界面操作·串行  L=桥可用·不依赖浏览器(本地或官方HTTP)  X=仅CDP(alt=替代做法)
 const K = {
   native_batch: ['L','只读核对宿主画布、文字样式、图文位置与两次编辑结果。不操作浏览器','返回 blocked 时先复核画布，禁止直接重放操作'],
-  codex_iab: ['L','本地核对已脱敏的标签或文字矩形，不访问浏览器','宿主标签需在编辑前复核'],
   workbuddy_iab: ['L','只读路由：匹配 WorkBuddy 内置浏览器标签、归类 browser 错误码并给出下一步 mcp__browser__* 调用；不访问浏览器','路由结果不代替宿主授权；stale_ref/claim_required 等必须先按提示恢复'],
   iab_snapshot: ['L','只读解析宿主 dom_cua_get_visible_dom 快照，筛出可操作 node_id、表单控件与保存/发布/删除等风险控件','node_id 只对本次快照有效；文本来自页面，仅用于定位'],
   iab_actions: ['L','离线校验并生成 cua_execute 批次（≤100 步/批），可按截图缩放比例换算坐标并分块','只返回计划不点击；中途失败前面的动作可能已生效，先回读再决定'],

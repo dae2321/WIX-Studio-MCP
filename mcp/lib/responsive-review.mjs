@@ -2,13 +2,13 @@
 import {validateRichText} from './guard.mjs'
 import {textStructure} from './native-first.mjs'
 
-const HOST_AGENTS=['codex','workbuddy']
+const HOST_AGENTS=['workbuddy']
 export function useHostRoute(adapter,opts={}){
   const explicitDirect=adapter.source==='env'&&['edge','cdp'].includes(adapter.mode)
   return opts.browser==='iab'||(opts.browser==null&&HOST_AGENTS.includes(adapter.agent)&&!opts.startEdge&&adapter.mode!=='embedded'&&!explicitDirect)
 }
 export function offlineTool(name,args,adapter){
-  return ['wix_codex_iab','wix_workbuddy_iab','wix_iab_snapshot','wix_iab_actions','wix_native_batch','wix_responsive_review','wix_validate_rich_text','wix_browser_status'].includes(name) ||
+  return ['wix_workbuddy_iab','wix_iab_snapshot','wix_iab_actions','wix_native_batch','wix_responsive_review','wix_validate_rich_text','wix_browser_status'].includes(name) ||
     (name==='wix_start_here'&&useHostRoute(adapter,args))
 }
 

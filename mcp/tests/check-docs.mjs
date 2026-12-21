@@ -14,10 +14,11 @@ for (const file of ['studio','cms','library','review','workflow','production','c
   const src=fs.readFileSync(path.join(ROOT,'mcp/lib/'+file+'.mjs'),'utf8');
   for(const m of src.matchAll(/\btool\(['"](wix_[a-z0-9_]+)['"]/g))real.add(m[1]);
 }
+const SKIP = new Set(["node_modules", ".git", ".state", ".tmp", ".workbuddy-ai"]);
 const docs = [];
 const walk = (d) => {
   for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-    if (e.name === "node_modules" || e.name === ".git" || e.name === ".state") continue;
+    if (SKIP.has(e.name)) continue;
     const p = path.join(d, e.name);
     if (e.isDirectory()) walk(p);
     else if (/\.md$/.test(e.name)) docs.push(p);

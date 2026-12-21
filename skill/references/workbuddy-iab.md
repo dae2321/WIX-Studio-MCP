@@ -1,6 +1,6 @@
 # WorkBuddy 内置浏览器（browser-use / mcp__browser__*）作业手册
 
-在 **WorkBuddy 内置浏览器（IAB）** 里编辑 Wix Studio 时用这本手册。WorkBuddy 通过 `browser-use` 插件把内置浏览器暴露成一组 `mcp__browser__*` 工具：标签管理、可见 DOM、DOM 操作、坐标操作、截图和批量执行。它**没有任意 JS 求值**，也没有可连接的 CDP 端点，所以这里的作业方式和豆包注入桥、Codex `cua_repl`、Edge CDP 都不同：**宿主操作界面，MCP 只做路由、错误恢复、快照解析和批次规划。**
+在 **WorkBuddy 内置浏览器（IAB）** 里编辑 Wix Studio 时用这本手册。WorkBuddy 通过 `browser-use` 插件把内置浏览器暴露成一组 `mcp__browser__*` 工具：标签管理、可见 DOM、DOM 操作、坐标操作、截图和批量执行。它**没有任意 JS 求值**，也没有可连接的 CDP 端点，所以这里的作业方式和豆包注入桥、Edge CDP 都不同：**宿主操作界面，MCP 只做路由、错误恢复、快照解析和批次规划。**
 
 ## 一、启用通道
 
@@ -21,6 +21,14 @@ MCP 配置里加环境变量（改完需重启 MCP 进程）：
 调用 `wix_browser_status` 应返回 `agent:"workbuddy"`、`mode:"iab"`、`channel:"workbuddy-iab"`、`hostBrowser.transport:"mcp__browser__*"`。`connected:false` 只表示本进程不连独立浏览器，不代表没登录或不能用。
 
 只使用 `mcp__browser__*`：不要用 CLI 浏览器、CDP 端口、`agent-browser`、`playwright-cli`、注入脚本，也不要启动专用 Edge 或内置桥。当前会话工具目录里没有 `mcp__browser__*` 时，请用户在 WorkBuddy「设置 > Agent > 浏览器控制」开启 Browser Use 并启用插件；不要自己换别的浏览器入口。
+
+### 宿主权限与拒绝诊断
+
+- 连接有三个不同含义：`preferredChannel` 提示如何开始；`connected` 只描述本 MCP 进程能否调用独立 CDP 或桥（宿主模式下恒为 false）；`hostAccess` 表示调用者最近观察到的宿主权限。匹配到标签不代表有读写权限。
+- 分开记录内置浏览器是否在线、宿主是否允许访问该来源、Wix 是否已登录、画布是否可编辑。网站拒绝发生在读取前时登录状态为未知；只读获得实际页面后才传 `hostAccess:"allowed"`。用户回复已授权时先传 `unknown`，再在同一通道只读复核一次。
+- 宿主拒绝后，在 `wix_start_here` 或 `wix_workbuddy_iab` 传 `hostAccess:"blocked"`，`accessIssue` 只接受原因类别（不传原始异常或登录地址）：`origin-denied` 来源被拒、`prompt-unavailable` 无法发起审批、`managed-deny` 受管理策略限制、`rule-still-denied` 单站放行仍被拒。保留已完成项并停止浏览器操作，不能改走外部浏览器。WorkBuddy 的错误码拒绝（`origin_not_approved` / `url_not_allowed` / `interaction_denied`）直接把 `{code,outcome?,retryable?}` 传给 `wix_workbuddy_iab({error})`，不要传 `message`。
+- 浏览器授权由用户和宿主控制：不要改审批策略、重放写入、注册其他来源、请求全局放行或自动刷新。单站允许仍被拒时保留当前进度，不重复要求修改同一设置；用户已确认放行但宿主提示无法审批时，说明两者区别，若客户端提供「请求审批」可由用户自行切换后复测。
+- 用户确认后，先用原来的授权入口只读复核实际状态，不得猜测已恢复权限。
 
 ## 二、能力边界（先看，避免调用不存在的工具）
 
@@ -143,6 +151,7 @@ mcp__browser__tabs_finalize({ browser_id, keep: [{ tab_id, status: "deliverable"
 - **坐标点击偏了**：检查是否用了压缩后的图片坐标；用 `wix_iab_actions` 的 `scale` 换算，并核对 `viewport`。
 - **标签列表变了**：`stale_tab` / `host_restarted` / `browser_not_found` 后旧 id 全部作废，从 `browsers_list` 重来。
 - **页面跳到了登录页**：`authentication`；请用户登录，不要输入凭据、验证码或扫码。
+- **长驻进程工具目录缺少 `wix_workbuddy_iab` / `wix_responsive_review`**：先确认配置中的 Wix 服务目录；在该目录用 `node cli.mjs list` 检查版本，用 `node cli.mjs batch jobs.json` 一次运行多个只读请求。不要为了更新工具列表关闭编辑器；CLI 使用独立进程，不能续接另一进程的快照。
 
 ## 五、错误码速查（`wix_workbuddy_iab({ error: { code, outcome?, retryable? } })`）
 

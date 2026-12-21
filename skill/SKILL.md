@@ -1,6 +1,6 @@
 ---
 name: wix-studio-editor
-description: Use for Wix Studio editing, responsive layouts, native text and gallery fixes, interactions, CMS and draft verification with the Wix Studio MCP. 支持 WorkBuddy 内置浏览器（browser-use）、Codex 内置浏览器、豆包工作和已授权的浏览器端点。用于修改 Wix 网站、排查手机排版和进入文字编辑时错位。
+description: Use for Wix Studio editing, responsive layouts, native text and gallery fixes, interactions, CMS and draft verification with the Wix Studio MCP. 支持 WorkBuddy 内置浏览器（browser-use）、豆包工作和已授权的浏览器端点。用于修改 Wix 网站、排查手机排版和进入文字编辑时错位。
 ---
 
 # Wix Studio 可视化编辑
@@ -9,16 +9,13 @@ description: Use for Wix Studio editing, responsive layouts, native text and gal
 
 ## 通道选择
 
-Codex 专用进程支持 `WIX_BROWSER_MODE=iab`。遇到拒绝时先区分站点权限、无法发起审批、客户端版本不一致和登录状态。单站允许仍失败时按 [拒绝后的诊断](references/host-layout.md) 分类，不重复要求改同一条规则。
-
-WorkBuddy 专用进程设 `WIX_AGENT=workbuddy` 和 `WIX_BROWSER_MODE=iab`，只通过宿主 `mcp__browser__*` 操作内置浏览器（browser-use 插件）。先 `wix_browser_status` 核对 `channel:"workbuddy-iab"`，再按 `mcp__browser__browsers_list` → `browser_info` → `user_open_tabs` → `tabs_claim` 顺序取得受控标签，把返回交给 `wix_start_here({browser:"iab",siteId,browserId,tabs})` 或 `wix_workbuddy_iab`。可见 DOM 交给 `wix_iab_snapshot` 解析，坐标批次用 `wix_iab_actions` 生成后交给 `cua_execute`。这个通道没有任意 JS 求值，不能调用依赖 `ds` 的工具（`wix_eval`、`wix_measure`、`wix_list_components`、`wix_set_text` 等）；`wix_native_batch`、`wix_validate_rich_text`、`wix_responsive_review({changes})`、`wix_cms_*`、`wix_official_*` 仍可用。错误码只传 `code`/`outcome`/`retryable` 给 `wix_workbuddy_iab`，不传 `message`。完整流程与恢复表见 [WorkBuddy 内置浏览器手册](references/workbuddy-iab.md)。
+WorkBuddy 专用进程设 `WIX_AGENT=workbuddy` 和 `WIX_BROWSER_MODE=iab`，只通过宿主 `mcp__browser__*` 操作内置浏览器（browser-use 插件）。先 `wix_browser_status` 核对 `channel:"workbuddy-iab"`，再按 `mcp__browser__browsers_list` → `browser_info` → `user_open_tabs` → `tabs_claim` 顺序取得受控标签，把返回交给 `wix_start_here({browser:"iab",siteId,browserId,tabs})` 或 `wix_workbuddy_iab`。可见 DOM 交给 `wix_iab_snapshot` 解析，坐标批次用 `wix_iab_actions` 生成后交给 `cua_execute`。这个通道没有任意 JS 求值，不能调用依赖 `ds` 的工具（`wix_eval`、`wix_measure`、`wix_list_components`、`wix_set_text` 等）；`wix_native_batch`、`wix_validate_rich_text`、`wix_responsive_review({changes})`、`wix_cms_*`、`wix_official_*` 仍可用。错误码只传 `code`/`outcome`/`retryable` 给 `wix_workbuddy_iab`，不传 `message`。遇到拒绝时先区分站点权限、无法发起审批、客户端版本不一致和登录状态，按 [宿主权限与拒绝诊断](references/workbuddy-iab.md#宿主权限与拒绝诊断) 分类，不重复要求改同一条规则。完整流程与恢复表见 [WorkBuddy 内置浏览器手册](references/workbuddy-iab.md)。
 
 用户指定 MCP + Edge 时，用 `WIX_BROWSER_MODE=edge` 和 `wix_browser_status` 核对通道。调用 `wix_start_here({browser:"legacy",siteId,startEdge:true})`，复用同一站点的专用 Edge 标签。用返回的 bootstrapArgs 绑定，若列表为空且已有用户提供的同站 Studio 地址，用该地址和 siteId 执行 `wix_bootstrap`。确认 `wix_environment_probe` 的站点、页和实际宽度。恢复空闲断开的会话时只重绑，先核对现场，避免重复写入。不要改动用户的浏览器权限。
 
 - 先检查实际工具和 `wix_browser_status`。已连接的独立浏览器不一定是用户指定的内置标签。不要跨通道并写、猜端口、复制登录信息或记录带会话的地址。
 - WorkBuddy 内置浏览器只用 `mcp__browser__*`，不用 CLI 浏览器、CDP、注入脚本或专用 Edge。标签未 `tabs_claim` 前不操作；`node_id` 只对最近一次 `dom_cua_get_visible_dom` 快照有效；`stale_ref` 后重读快照，不重试旧 id；`origin_not_approved` / `interaction_denied` 时停止该站操作并请用户处理；收尾用 `tabs_finalize` 保留有用标签。详见 [WorkBuddy 内置浏览器手册](references/workbuddy-iab.md)。
-- Codex 内置浏览器用 [内置浏览器与批量检查](references/host-layout.md)。将宿主提供的脱敏标签直接传入 `wix_start_here`，指定 browser 为 iab，复用匹配的标签。独立通道的 connected=false 不能用来判断宿主是否已登录。缺少新工具时可用同一 MCP 的本地 CLI。MCP 负责批量预检、排序和回读比较，宿主操作可见原生控件。宿主拒绝站点访问时报告具体原因并停止该站浏览器操作，禁止改走其它通道或注入脚本。
-- 豆包工作用 `wix_start_here({browser:"doubao",siteId})` 检查目标桥客户端。只有唯一命中、已连接、channel 为 builtin-bridge 时向该标签发起操作。通过 `wix_inapp_layout` 获取基线和 compareTo，切页或宽度变化后重新采集。详见 [豆包工作手册](references/in-app-browser-runbook.md)。不要在 Codex 中套用豆包的注入步骤。
+- 豆包工作用 `wix_start_here({browser:"doubao",siteId})` 检查目标桥客户端。只有唯一命中、已连接、channel 为 builtin-bridge 时向该标签发起操作。通过 `wix_inapp_layout` 获取基线和 compareTo，切页或宽度变化后重新采集。详见 [豆包工作手册](references/in-app-browser-runbook.md)。不要在 WorkBuddy 内置浏览器中套用豆包的注入步骤。
 - 已授权的 embedded 端点、外部 Edge 或其他 CDP 用 [原生组件与直连接口](references/studio-tools.md)。仅按指定通道启动独立浏览器。按站点绑定后核对页面、可见元素、断点，执行 `wix_page_snapshot` 和 `wix_page_audit`。下游文档里的其他浏览器入口仅用于对应通道。
 
 ## 原生修改和复查

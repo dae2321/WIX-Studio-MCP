@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   routeWorkbuddyIab, recoverWorkbuddyError, analyzeVisibleDom, parseVisibleDom, planIabActions,
-  workbuddyIabStatus, workbuddyIabSchema, WORKBUDDY_ERROR_CODES
+  workbuddyIabStatus, workbuddyIabSchema, iabAccessFields, wixAudit, WORKBUDDY_ERROR_CODES
 } from '../lib/workbuddy-iab.mjs'
 import {profile} from '../lib/browser-profile.mjs'
 import {offlineTool, useHostRoute} from '../lib/responsive-review.mjs'
@@ -38,9 +38,37 @@ test('workbuddy iab profile is host-only and never infers an endpoint', () => {
     }
     assert.ok(offlineTool('wix_start_here', {}, p))
   }
-  assert.equal(profile({WIX_BROWSER_MODE: 'iab', WIX_AGENT: 'codex'}, 'x').key, 'codex-iab')
-  assert.throws(() => profile({WIX_BROWSER_MODE: 'iab', WIX_AGENT: 'doubao'}, 'x'), /WIX_AGENT=codex 或 WIX_AGENT=workbuddy/)
+  // iab 模式只支持 WorkBuddy：Codex 与其他 agent 都必须显式拒绝，不能悄悄当成宿主通道
+  assert.throws(() => profile({WIX_BROWSER_MODE: 'iab', WIX_AGENT: 'codex'}, 'x'), /WIX_AGENT=workbuddy/)
+  assert.throws(() => profile({WIX_BROWSER_MODE: 'iab', WIX_AGENT: 'doubao'}, 'x'), /WIX_AGENT=workbuddy/)
+  assert.throws(() => profile({WIX_BROWSER_MODE: 'iab'}, 'x'), /WIX_AGENT=workbuddy/)
   assert.equal(profile({WIX_AGENT: 'workbuddy'}, 'http://127.0.0.1:9222').agent, 'workbuddy')
+  assert.equal(useHostRoute({agent: 'codex', mode: 'cdp', source: 'default'}), false)
+})
+
+test('access fields accept only reason categories and never echo raw errors', () => {
+  const check = z.object(iabAccessFields(z)).strict()
+  for (const accessIssue of ['origin-denied', 'managed-deny', 'prompt-unavailable', 'rule-still-denied']) {
+    const r = routeWorkbuddyIab({...check.parse({accessIssue, hostAccess: 'allowed'}), tabs: [tab()], siteId: SITE})
+    assert.equal(r.blocked, true)
+    assert.equal(r.login, 'unknown')
+    assert.equal(r.hostAccess, 'blocked')
+    assert.equal(r.recovery.issue, accessIssue)
+    assert.equal(r.recovery.automatedRetry, false)
+    assert.equal(r.recovery.otherBrowser, false)
+    assert.equal(r.tabId, undefined)
+    assert.ok(!JSON.stringify(r).includes('secret-token'))
+  }
+  assert.throws(() => check.parse({accessIssue: 'raw exception'}))
+})
+
+test('audit geometry compares rows against a same-width baseline', () => {
+  const a = ['H2', 'abc', 0, 0, 100, 30, false], b = ['P', 'def', 0, 30, 100, 40, false]
+  assert.equal(wixAudit([a, b], 100, [a, b]).flagCount, 0)
+  const r = wixAudit([a, [...b.slice(0, 3), 20, 120, 40, false]], 100, [a, b])
+  assert.equal(r.changes, 1)
+  assert.equal(r.flagCount, 2)
+  assert.equal(wixAudit([b], 100, [a, b]).countDelta, -1)
 })
 
 test('status reports host-owned browser tools and no independent connection', () => {

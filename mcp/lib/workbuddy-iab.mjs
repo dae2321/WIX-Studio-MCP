@@ -9,7 +9,16 @@
 //   4) 批次规划：校验并生成 cua_execute 批次，按截图缩放比例把坐标换算回 CSS 像素。
 //
 // 纯函数模块：不访问浏览器、不发网络请求、不读写状态文件、不返回页面原文或会话参数。
-import {wixAudit, iabAccessFields} from './codex-iab.mjs';
+import {wixAudit} from './iab-audit.mjs';
+export {wixAudit};
+
+/** 宿主路由共用的访问状态字段：hostAccess 是观察值，accessIssue 只接受原因类别。 */
+export function iabAccessFields(z) {
+  return {
+    hostAccess: z.enum(['unknown', 'allowed', 'blocked']).optional(),
+    accessIssue: z.enum(Object.keys(ACCESS_HINTS)).optional()
+  };
+}
 
 export const WORKBUDDY_IAB_TOOLS = Object.freeze([
   'browsers_list', 'browser_info', 'user_open_tabs', 'tabs_claim', 'tabs_list', 'tabs_get',

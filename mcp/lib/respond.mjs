@@ -35,7 +35,7 @@ export function wrapTools(server, lease, acquire, parallel=async()=>false) {
         let success=false,unlock;
         try{
           if(args.at(-1)?.signal?.aborted)throw Error('任务排队时已取消');
-          if(!canParallel && !/^wix_(auth_|official_|codex_iab$|workbuddy_iab$|iab_snapshot$|iab_actions$|browser_status$)/.test(name))unlock=await acquire?.();
+          if(!canParallel && !/^wix_(auth_|official_|workbuddy_iab$|iab_snapshot$|iab_actions$|browser_status$)/.test(name))unlock=await acquire?.();
           const out=await budget(args.at(-1)?.signal,()=>handler(...args));
           success=!out.isError;
           return out;
