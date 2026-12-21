@@ -4,17 +4,25 @@ import {localEndpoint} from './session.mjs';
 
 const loopback=url=>/^http:\/\/(localhost|127\.0\.0\.1):\d{1,5}\/?$/.test(url||'');
 
-// 默认通道是 Agent 内置浏览器：客户端授权了 WIX_EMBEDDED_CDP_URL 就直接用，
-// 不必再额外设置 WIX_BROWSER_MODE。Edge 只在显式指定时启用。
+// 通道由 WIX_AGENT 决定：WorkBuddy → 宿主内置浏览器（mcp__browser__*）；豆包 → 内置浏览器桥；
+// 其它（含未设置）→ 默认专用 Edge（显式 WIX_BROWSER_MODE 仍可指定 edge/cdp/embedded）。
+// 遗留配置里残留的 WIX_BROWSER_MODE=edge 不会把 WorkBuddy / 豆包会话切到 Edge 或别人的桥。
 export function profile(env, fallback){
  const rawAgent=env.WIX_AGENT||'generic';
- const agent=/^(workbuddy|workbuddy-ai|workbuddyai)$/i.test(rawAgent)?'workbuddy':rawAgent;
+ const agent=/^(workbuddy|workbuddy-ai|workbuddyai)$/i.test(rawAgent)?'workbuddy'
+  :/^(doubao|doubao-work|doubaowork)$/i.test(rawAgent)?'doubao':'generic';
  const explicit=env.WIX_BROWSER_MODE;
- if(explicit==='iab'){
-   // 宿主内置浏览器只由宿主控制：不要求也不推断任何 CDP 端点。
-   if(agent==='workbuddy')return {agent,mode:'iab',url:null,dedicated:false,source:'env',key:'workbuddy-iab'};
-   throw Error('WIX_BROWSER_MODE=iab 仅用于 WIX_AGENT=workbuddy 的宿主内置浏览器');
+ // 显式指定别的通道（edge/cdp/embedded/iab/doubao）与 agent 冲突时直接拒绝，不静默忽略
+ if(agent==='workbuddy'){
+   if(explicit&&!['iab','edge','cdp','embedded'].includes(explicit))throw Error('WorkBuddy 会话不能使用 WIX_BROWSER_MODE='+explicit+'；宿主内置浏览器固定走 mcp__browser__*');
+   return {agent,mode:'iab',url:null,dedicated:false,source:'agent',key:'workbuddy-iab'};
  }
+ if(agent==='doubao'){
+   if(explicit&&!['doubao','inapp','edge','cdp','embedded'].includes(explicit))throw Error('豆包会话不能使用 WIX_BROWSER_MODE='+explicit+'；豆包内置浏览器桥固定走 inapp-bridge');
+   return {agent,mode:'inapp',url:null,dedicated:false,source:'agent',key:'doubao-inapp'};
+ }
+ if(explicit==='iab')throw Error('WIX_BROWSER_MODE=iab 仅用于 WIX_AGENT=workbuddy 的宿主内置浏览器');
+ if(explicit==='doubao'||explicit==='inapp')throw Error('WIX_BROWSER_MODE='+explicit+' 仅用于 WIX_AGENT=doubao 的内置浏览器桥');
  if(explicit&&!['edge','embedded','cdp'].includes(explicit))throw Error('未知 WIX_BROWSER_MODE');
  const embedded=env.WIX_EMBEDDED_CDP_URL||'';
  const mode=explicit||(embedded?'embedded':localEndpoint(fallback)?'edge':'cdp');

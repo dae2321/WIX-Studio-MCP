@@ -4,7 +4,7 @@
 
 WorkBuddy 的内置浏览器通过 `browser-use` 插件的 `mcp__browser__*` 工具暴露：标签生命周期（`browsers_list` → `browser_info` → `user_open_tabs` → `tabs_claim` → `tabs_finalize`）、可见 DOM 快照（`dom_cua_get_visible_dom`，快照级 `node_id`）、DOM 操作（点击/双击/输入/按键/滚动/原生表单赋值）、坐标 CUA、截图和 `cua_execute` 批量（1–100 步）。它没有任意 JS 求值，也没有 CDP 端点，所以 MCP 以「宿主路由 + 离线分析」方式接入：
 
-- 在 MCP 配置里设 `WIX_AGENT=workbuddy`、`WIX_BROWSER_MODE=iab`，`wix_browser_status` 返回 `channel:"workbuddy-iab"`、`hostBrowser.transport:"mcp__browser__*"`；本进程不连 CDP、不起桥、不启动 Edge。
+- 在 MCP 配置里设 `WIX_AGENT=workbuddy`（`WIX_BROWSER_MODE` 可省略），`wix_browser_status` 返回 `channel:"workbuddy-iab"`、`hostBrowser.transport:"mcp__browser__*"`；本进程不连 CDP、不起桥、不启动 Edge。
 - `wix_workbuddy_iab`：只读匹配浏览器/标签，判断是否需要 `claim`、是否登录页、是否多标签歧义、是否站点不符，并把 27 个 browser 错误码（`stale_ref`、`claim_required`、`origin_not_approved`、`deadline_exceeded` 等）归类成恢复动作；支持 `audit` 复用几何分析。
 - `wix_iab_snapshot`：解析 `dom_cua_get_visible_dom` 快照，按 role/tag/文本筛选可操作 `node_id`，标出原生表单控件与 `save`/`publish`/`delete`/`payment` 等风险控件，检测 200 元素 / 20000 字符上限。
 - `wix_iab_actions`：校验并生成 `cua_execute` 批次（>100 步自动分块），按截图压缩比例把图上坐标换算回 CSS 像素，校验按键、拖拽路径、`clip`、视口与文本长度。
@@ -147,11 +147,13 @@ $env:WIX_EDITOR_URL = "https://<站点名>.editor.wix.com/studio/<pageId>?metaSi
     "wix-studio": {
       "command": "node",
       "args": ["D:/path/to/WIX-Studio-MCP/mcp/server.js"],
-      "env": { "WIX_AGENT": "workbuddy", "WIX_BROWSER_MODE": "iab" }
+      "env": { "WIX_AGENT": "workbuddy" }
     }
   }
 }
 ```
+
+通道由 `WIX_AGENT` 决定：`workbuddy` → 宿主内置浏览器（`mcp__browser__*`）；`doubao` → 豆包内置浏览器桥；未设置或其它值 → 专用 Edge（CDP 9222）。`WIX_BROWSER_MODE` 只用于在 Edge 体系内选 `edge`/`cdp`/`embedded`，不能把会话切到别人的内置浏览器。
 
 ### 5. 验证连接
 
@@ -159,8 +161,10 @@ $env:WIX_EDITOR_URL = "https://<站点名>.editor.wix.com/studio/<pageId>?metaSi
 wix_browser_status
 ```
 
-- **WorkBuddy 内置浏览器**：应返回 `agent:"workbuddy"`、`mode:"iab"`、`channel:"workbuddy-iab"`、`hostBrowser.transport:"mcp__browser__*"`。`connected:false` 只表示本进程不连独立浏览器；按 `skill/references/workbuddy-iab.md` 用 `mcp__browser__*` 操作，MCP 侧用 `wix_workbuddy_iab` / `wix_iab_snapshot` / `wix_iab_actions`。
-- **豆包 / embedded 端点**：应返回 `mode:"embedded"`、`connected:true`、`embeddedAvailable:true`。若 `mode` 是 `edge`/`cdp` 且 `embeddedAvailable:false`，说明客户端没给内置浏览器端点：改用技能里的注入法（`references/in-app-browser-runbook.md`），或显式启用 Edge 通道。
+- **WorkBuddy 内置浏览器**：应返回 `agent:"workbuddy"`、`mode:"iab"`、`channel:"workbuddy-iab"`、`hostBrowser.transport:"mcp__browser__*"`。`connected:false` 只表示本进程不连独立浏览器；按 `skill/references/workbuddy-iab.md` 用 `mcp__browser__*` 操作。
+- **豆包内置浏览器桥**：应返回 `agent:"doubao"`、`mode:"inapp"`、`channel:"builtin-bridge"`、`inappBridge.hasClient:true`。
+- **其它（默认 Edge）**：应返回 `mode:"edge"`、`channel:"cdp"`、`connected:true`；未连时 `wix_start_here({startEdge:true})` 启动专用 Edge。
+- **embedded 端点**：`mode:"embedded"`、`connected:true`、`embeddedAvailable:true`（仅 Edge 体系内，`WIX_EMBEDDED_CDP_URL` 存在时）。
 
 ---
 
@@ -168,17 +172,18 @@ wix_browser_status
 
 ### 浏览器通道
 
-默认通道是 **Agent 内置浏览器**；Edge 只在显式启用时使用。
+通道由 `WIX_AGENT` 决定；Edge 是未声明宿主或其它 agent 的默认通道。
 
 | 顺序 | 条件 | 模式 | 说明 |
 |---|---|---|---|
-| 1 | 显式 `WIX_BROWSER_MODE=iab` + `WIX_AGENT=workbuddy` | `iab` | WorkBuddy 内置浏览器：只走宿主 `mcp__browser__*`，不连 CDP/桥，不启动 Edge |
-| 2 | 显式 `WIX_BROWSER_MODE=edge\|cdp\|embedded` | 按指定 | 最高优先级，强制通道 |
-| 3 | 客户端提供 `WIX_EMBEDDED_CDP_URL` | `embedded` | 默认直连内置浏览器授权端点 |
-| 4 | 没有上述端点，CDP 地址为本机 9222 | `edge` | 专用 Edge，需 `startEdge:true` 或 `WIX_AUTO_EDGE=1` 才启动 |
-| 5 | 其他 | `cdp` | 使用 `WIX_CDP_URL` 指向的任意调试端点 |
+| 1 | `WIX_AGENT=workbuddy`（含 `workbuddy-ai`） | `iab` | WorkBuddy 内置浏览器：只走宿主 `mcp__browser__*`，不连 CDP/桥，不启动 Edge |
+| 2 | `WIX_AGENT=doubao`（含 `doubao-work`） | `inapp` | 豆包内置浏览器桥：只连 `127.0.0.1:9399` 桥，不启动 Edge |
+| 3 | 显式 `WIX_BROWSER_MODE=edge\|cdp\|embedded` | 按指定 | Edge 体系内强制通道（对 1/2 无效） |
+| 4 | 客户端提供 `WIX_EMBEDDED_CDP_URL` | `embedded` | 默认直连内置浏览器授权端点 |
+| 5 | 没有上述端点，CDP 地址为本机 9222 | `edge` | 专用 Edge，需 `startEdge:true` 或 `WIX_AUTO_EDGE=1` 才启动 |
+| 6 | 其他 | `cdp` | 使用 `WIX_CDP_URL` 指向的任意调试端点 |
 
-拿不到 `embedded` 端点时，内置浏览器仍可按技能的注入法作业（`skill/references/in-app-browser-runbook.md`），不需要启动 Edge。WorkBuddy 内置浏览器按 `skill/references/workbuddy-iab.md` 作业。
+WorkBuddy 会话不会连豆包桥，豆包会话不会连 WorkBuddy 宿主通道，其它会话不会自动连任何内置浏览器桥。WorkBuddy 内置浏览器按 `skill/references/workbuddy-iab.md` 作业；豆包内置浏览器按 `skill/references/in-app-browser-runbook.md` 作业。
 
 ### 编辑器地址
 

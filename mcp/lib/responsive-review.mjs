@@ -2,10 +2,11 @@
 import {validateRichText} from './guard.mjs'
 import {textStructure} from './native-first.mjs'
 
-const HOST_AGENTS=['workbuddy']
+// 通道由宿主身份决定：WorkBuddy 会话走宿主内置浏览器；豆包会话走内置浏览器桥；其它走 Edge/CDP。
 export function useHostRoute(adapter,opts={}){
-  const explicitDirect=adapter.source==='env'&&['edge','cdp'].includes(adapter.mode)
-  return opts.browser==='iab'||(opts.browser==null&&HOST_AGENTS.includes(adapter.agent)&&!opts.startEdge&&adapter.mode!=='embedded'&&!explicitDirect)
+  if(opts.browser==='iab')return true
+  if(opts.browser!=null)return false
+  return adapter.agent==='workbuddy'&&!opts.startEdge
 }
 export function offlineTool(name,args,adapter){
   return ['wix_workbuddy_iab','wix_iab_snapshot','wix_iab_actions','wix_native_batch','wix_responsive_review','wix_validate_rich_text','wix_browser_status'].includes(name) ||

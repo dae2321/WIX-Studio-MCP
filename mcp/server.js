@@ -68,16 +68,19 @@ import {inappHealth as bridgeHealth,inappExec as bridgeExec,inappPort} from './l
 const adapter=profile(process.env,process.env.WIX_CDP_URL||cfg.cdpUrl||"http://127.0.0.1:9222");
 const CDP_URL=adapter.url;
 const hostOnly=adapter.mode==='iab';
+// 豆包内置浏览器桥只服务 WIX_AGENT=doubao 的会话；其它会话默认 Edge/CDP，不会悄悄连到别人的桥。
+const bridgeMode=adapter.agent==='doubao';
 // The desktop app owns authorization, navigation and the life of its tabs.
 // An IAB-only process never discovers, starts or sends commands to a separate browser.
-const inappHealth=hostOnly?async()=>null:bridgeHealth;
-const inappExec=hostOnly?async()=>{throw Error(offlineHint())}:bridgeExec;
-const DEFAULT_CHANNEL='默认通道是 Agent 内置浏览器：先在豆包内置浏览器打开 Studio 编辑器，然后走内置浏览器桥（node inapp-bridge.mjs + 注入页面客户端脚本，见 references/in-app-browser-runbook.md），之后 wix_* 工具直接可用；只有显式启用 Edge 时才走 CDP。';
+const inappHealth=hostOnly||!bridgeMode?async()=>null:bridgeHealth;
+const inappExec=hostOnly||!bridgeMode?async()=>{throw Error(offlineHint())}:bridgeExec;
+const DEFAULT_CHANNEL='其它会话默认专用 Edge（CDP 9222）；豆包会话走内置浏览器桥（node inapp-bridge.mjs + 注入页面客户端脚本，见 references/in-app-browser-runbook.md）。';
 function offlineHint(){
  if(adapter.agent==='workbuddy')return 'WorkBuddy 内置浏览器由宿主通过 mcp__browser__* 控制，本进程不连 CDP 或桥。先用 wix_workbuddy_iab 核对浏览器、标签与错误恢复（browsers_list → browser_info → user_open_tabs → tabs_claim），可见 DOM 交给 wix_iab_snapshot 解析，坐标批次用 wix_iab_actions 生成。';
+ if(adapter.agent==='doubao')return '豆包内置浏览器桥（127.0.0.1:'+inappPort()+'/health 不通）：在 wix_studio/mcp 目录运行 `node inapp-bridge.mjs` 起桥，再按 references/in-app-browser-runbook.md 注入页面客户端脚本。豆包会话不会改用 Edge。';
  return adapter.mode==='embedded'
   ? '内置浏览器端点未响应：请确认已在 Agent 内置浏览器打开目标 Studio 编辑器，且客户端仍授权该调试端点。不会回退到 Edge。'
-  : 'MCP 没有连上浏览器。'+DEFAULT_CHANNEL+'现在也没有探测到内置浏览器桥（127.0.0.1:'+inappPort()+'/health 不通）。两条路：①（推荐）在 wix_studio/mcp 目录运行 `node inapp-bridge.mjs` 起桥，再按 references/in-app-browser-runbook.md 注入页面客户端脚本；② 不起桥时只能用 omni_device_use 的 dsCall 注入法。确实要用专用 Edge 时，显式调用 wix_start_here({startEdge:true}) 或设 WIX_BROWSER_MODE=edge。';
+  : 'MCP 没有连上浏览器。'+DEFAULT_CHANNEL+'请启动专用 Edge（wix_start_here({startEdge:true}) 或 .\\start-edge.ps1），并确认 9222 端口可连接。';
 }
 
 // ---- 内置浏览器桥帧（无 CDP 时的通道） ---------------------------------------
@@ -125,7 +128,7 @@ async function topEval(body, timeoutMs=60000){
 // 最多等 waitMs；并发调用共用同一个启动 Promise。失败返回 null（调用方按「桥不可用」给原提示）。
 let bridgeSpawning=null;
 async function ensureInappBridge(waitMs=3500){
- if(hostOnly)return null;
+ if(hostOnly||!bridgeMode)return null;
  let h=await inappHealth(600);
  if(h)return h;
  if(!bridgeSpawning){
@@ -419,6 +422,7 @@ import {offlineTool,useHostRoute,reviewNative,reviewSchema} from './lib/responsi
 const inappParallel=async(name,a)=>{
  // Host-routed and offline calls should never launch the independent bridge or queue for a browser lock.
  if(offlineTool(name,a,adapter))return true;
+ if(!bridgeMode)return false;
  if(browser&&browser.isConnected())return false;
  const h=await ensureInappBridge(3500);
  if(!(h&&h.hasClient))return false;
@@ -4450,7 +4454,7 @@ const official = registerOfficial(server, { z, ok, fail, cfg });
 import {bridgeLayout} from './lib/bridge-layout.mjs';
 server.tool('wix_inapp_layout','豆包工作内置浏览器桥一次读取目标站点当前画布，检查文字越界与相交。可传同进程前次 snapshotId 到 compareTo 比较。',{
  siteId:z.string().uuid(),compareTo:z.string().uuid().optional()
-},async a=>ok(await bridgeLayout(a,inappHealth,inappExec)));
+},async a=>{if(!bridgeMode)throw Error(offlineHint());return ok(await bridgeLayout(a,inappHealth,inappExec))});
 import {routeWorkbuddyIab,analyzeVisibleDom,planIabActions,workbuddyIabStatus,workbuddyIabSchema,workbuddyTabListSchema,iabAccessFields} from './lib/workbuddy-iab.mjs';
 import {planNative,nativeBatchSchema} from './lib/native-batch.mjs';
 server.tool('wix_native_batch','内置浏览器原生编辑批次。只读比较目标与当前站点、页、标签、断点及宽度，检查纯文本和字体，逐项跳过已完成操作。editor 核对可见文字浮层、选中项和焦点，gallery 按手机原生网格排序，cycles 对照两次编辑前、中、后。返回数据计划，实际操作由授权宿主完成。',nativeBatchSchema(z),async a=>ok(planNative(a)));
@@ -4479,8 +4483,8 @@ server.tool('wix_iab_actions','校验并生成 WorkBuddy 内置浏览器的 cua_
  scale:z.object({image:z.object({width:z.number().positive(),height:z.number().positive()}).strict(),capture:z.object({width:z.number().positive(),height:z.number().positive()}).strict()}).strict().optional(),
  viewport:z.object({width:z.number().positive(),height:z.number().positive()}).strict().optional()
 },async a=>{try{return ok(planIabActions(a))}catch(e){return fail(e)}});
-server.tool('wix_browser_status','只读核对 MCP 版本和通道。WorkBuddy 内置浏览器（iab 模式）不探测独立连接，宿主网站权限与 Wix 登录需分开核对。',{},async()=>{
- if(hostOnly||adapter.agent==='workbuddy'&&useHostRoute(adapter))return ok(workbuddyIabStatus(VERSION));
+server.tool('wix_browser_status','只读核对 MCP 版本和通道。WorkBuddy 会话走宿主内置浏览器（mcp__browser__*），豆包会话走内置浏览器桥，其它会话默认专用 Edge。',{},async()=>{
+ if(hostOnly||adapter.agent==='workbuddy')return ok(workbuddyIabStatus(VERSION));
  const h=await inappHealth(800);
  const cdpOn=!!browser?.isConnected();
  const viaBridge=!cdpOn&&!!h&&!!h.hasClient;
@@ -4525,6 +4529,8 @@ server.tool('wix_start_here','START HERE browser=doubao 仅走内置桥；WorkBu
     if((tabs||tabId||hostAccess||accessIssue||browserId||claimedOnly)&&!useHostRoute(adapter,{browser:requested,startEdge}))throw Error('宿主标签清单只用于 browser=iab，未切换其它通道');
     if(requested==='doubao'){
       if(startEdge)throw Error('doubao 与 startEdge 不能同时指定');
+      if(adapter.agent==='workbuddy')throw Error('WorkBuddy 会话使用宿主内置浏览器，不用豆包桥。请用 wix_workbuddy_iab。');
+      if(!bridgeMode)throw Error('当前会话不是豆包（WIX_AGENT=doubao），不使用内置浏览器桥。其它会话默认专用 Edge。');
       const h=await ensureInappBridge(3500);
       const clients=(h?.clients||[]).filter(c=>siteId&&c.site===siteId);
       const connected=clients.length===1&&!browser?.isConnected();

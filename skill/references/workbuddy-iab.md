@@ -4,7 +4,7 @@
 
 ## 一、启用通道
 
-MCP 配置里加环境变量（改完需重启 MCP 进程）：
+MCP 配置里设 `WIX_AGENT=workbuddy`（改完需重启 MCP 进程）。`WIX_BROWSER_MODE` 可省略；即使遗留为 `edge`，WorkBuddy 会话也固定走宿主内置浏览器，不会连豆包桥或 Edge。
 
 ```json
 {
@@ -12,7 +12,7 @@ MCP 配置里加环境变量（改完需重启 MCP 进程）：
     "wix-studio": {
       "command": "node",
       "args": ["D:/path/to/WIX_Studio/mcp/server.js"],
-      "env": { "WIX_AGENT": "workbuddy", "WIX_BROWSER_MODE": "iab" }
+      "env": { "WIX_AGENT": "workbuddy" }
     }
   }
 }

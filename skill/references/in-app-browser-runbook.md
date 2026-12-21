@@ -13,7 +13,7 @@
 
 ## 先判断：MCP 到底连的是哪个浏览器
 
-MCP 现在**默认优先 embedded**：有 `WIX_EMBEDDED_CDP_URL` 就直接用，没有才回落到 Edge/cdp。判断只需一步：
+豆包会话设 `WIX_AGENT=doubao` 后走内置浏览器桥（`wix_browser_status` 返回 `agent:"doubao"`、`mode:"inapp"`、`channel:"builtin-bridge"`）；其它会话默认专用 Edge，不会自动连豆包桥。判断只需一步：
 
 ```
 wix_browser_status  →  {"mode":"embedded","embeddedAvailable":true,"connected":true,...}

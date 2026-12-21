@@ -26,24 +26,53 @@ const info = {
 
 test('workbuddy iab profile is host-only and never infers an endpoint', () => {
   for (const agent of ['workbuddy', 'workbuddy-ai', 'WorkBuddy']) {
-    const p = profile({WIX_BROWSER_MODE: 'iab', WIX_AGENT: agent, WIX_EMBEDDED_CDP_URL: 'http://127.0.0.1:1'}, 'http://127.0.0.1:9222')
-    assert.equal(p.agent, 'workbuddy')
-    assert.equal(p.mode, 'iab')
-    assert.equal(p.url, null)
-    assert.equal(p.dedicated, false)
-    assert.equal(p.key, 'workbuddy-iab')
-    assert.equal(useHostRoute(p), true)
-    for (const name of ['wix_workbuddy_iab', 'wix_iab_snapshot', 'wix_iab_actions', 'wix_native_batch', 'wix_responsive_review']) {
-      assert.ok(offlineTool(name, {}, p), name)
+    // 即使遗留配置里还写着 edge 或给了 embedded 端点，WorkBuddy 也固定走宿主内置浏览器
+    for (const extra of [{}, {WIX_BROWSER_MODE: 'iab'}, {WIX_BROWSER_MODE: 'edge'}, {WIX_EMBEDDED_CDP_URL: 'http://127.0.0.1:1'}]) {
+      const p = profile({WIX_AGENT: agent, ...extra}, 'http://127.0.0.1:9222')
+      assert.equal(p.agent, 'workbuddy')
+      assert.equal(p.mode, 'iab')
+      assert.equal(p.url, null)
+      assert.equal(p.dedicated, false)
+      assert.equal(p.key, 'workbuddy-iab')
+      assert.equal(useHostRoute(p), true)
+      for (const name of ['wix_workbuddy_iab', 'wix_iab_snapshot', 'wix_iab_actions', 'wix_native_batch', 'wix_responsive_review']) {
+        assert.ok(offlineTool(name, {}, p), name)
+      }
+      assert.ok(offlineTool('wix_start_here', {}, p))
     }
-    assert.ok(offlineTool('wix_start_here', {}, p))
   }
-  // iab 模式只支持 WorkBuddy：Codex 与其他 agent 都必须显式拒绝，不能悄悄当成宿主通道
+  // 其它 agent 不能借 WIX_BROWSER_MODE=iab 混进宿主通道
   assert.throws(() => profile({WIX_BROWSER_MODE: 'iab', WIX_AGENT: 'codex'}, 'x'), /WIX_AGENT=workbuddy/)
-  assert.throws(() => profile({WIX_BROWSER_MODE: 'iab', WIX_AGENT: 'doubao'}, 'x'), /WIX_AGENT=workbuddy/)
   assert.throws(() => profile({WIX_BROWSER_MODE: 'iab'}, 'x'), /WIX_AGENT=workbuddy/)
-  assert.equal(profile({WIX_AGENT: 'workbuddy'}, 'http://127.0.0.1:9222').agent, 'workbuddy')
   assert.equal(useHostRoute({agent: 'codex', mode: 'cdp', source: 'default'}), false)
+})
+
+test('doubao sessions own the in-app bridge and others default to Edge', () => {
+  for (const agent of ['doubao', 'doubao-work', 'DoubaoWork']) {
+    for (const extra of [{}, {WIX_BROWSER_MODE: 'doubao'}, {WIX_BROWSER_MODE: 'inapp'}, {WIX_BROWSER_MODE: 'edge'}, {WIX_EMBEDDED_CDP_URL: 'http://127.0.0.1:1'}]) {
+      const p = profile({WIX_AGENT: agent, ...extra}, 'http://127.0.0.1:9222')
+      assert.equal(p.agent, 'doubao')
+      assert.equal(p.mode, 'inapp')
+      assert.equal(p.url, null)
+      assert.equal(p.dedicated, false)
+      assert.equal(p.key, 'doubao-inapp')
+      assert.equal(useHostRoute(p), false)
+    }
+  }
+  // 非豆包会话不能借 WIX_BROWSER_MODE 混进豆包桥
+  assert.throws(() => profile({WIX_BROWSER_MODE: 'doubao'}, 'x'), /WIX_AGENT=doubao/)
+  assert.throws(() => profile({WIX_BROWSER_MODE: 'inapp'}, 'x'), /WIX_AGENT=doubao/)
+  assert.throws(() => profile({WIX_BROWSER_MODE: 'doubao', WIX_AGENT: 'workbuddy'}, 'x'), /WIX_BROWSER_MODE=doubao/)
+  // 未声明 agent 或其它 agent：默认专用 Edge，即使豆包桥在跑也不会被选中
+  for (const agent of [undefined, 'generic', 'codex', 'claude']) {
+    const env = agent ? {WIX_AGENT: agent} : {}
+    const p = profile(env, 'http://127.0.0.1:9222')
+    assert.equal(p.agent, 'generic')
+    assert.equal(p.mode, 'edge')
+    assert.equal(p.dedicated, true)
+    assert.equal(p.key, '127.0.0.1:9222')
+    assert.equal(useHostRoute(p), false)
+  }
 })
 
 test('access fields accept only reason categories and never echo raw errors', () => {
