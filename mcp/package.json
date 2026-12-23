@@ -7,6 +7,24 @@
   "bin": {
     "wix-studio-mcp": "server.js"
   },
+  "files": [
+    "server.js",
+    "cli.mjs",
+    "inapp-bridge.mjs",
+    "layout-audit.mjs",
+    "oauth-login.mjs",
+    "start-edge.ps1",
+    "opt-bind.mjs",
+    "opt-browser.mjs",
+    "opt-lib.mjs",
+    "selftest-eng.mjs",
+    "selftest-log.mjs",
+    "selftest-retry.mjs",
+    "lib/",
+    "tests/",
+    "README.md",
+    "LICENSE"
+  ],
   "keywords": [
     "mcp",
     "model-context-protocol",
