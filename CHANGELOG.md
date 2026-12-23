@@ -2,6 +2,12 @@
 
 Notable changes to WIX Studio MCP. Older entries are condensed from the notes that used to live at the bottom of the README.
 
+## 2.10.4 — 2026-12-23
+
+- Added `wix_overflow_audit`: read-only per-breakpoint overflow check that walks every section's direct children and reports off-screen components, internal horizontal overflow, page-level horizontal scroll and section heights without relying on screenshots.
+- `cli.mjs`: `call wix_eval` now accepts a raw `.js`/`.mjs`/`.cjs`/`.txt` file or `--raw` code and wraps it as `{code}`; `-`/`--stdin` reads arguments from stdin; `--out <file>` / `-o <file>` writes large results to disk and prints a small `{savedTo,bytes,chars}` summary.
+- Added `skill/references/bridge-recipes.md` with field-tested Doubao bridge recipes (component attach waits, text-style mirroring, `ExternalLink` mailto, per-page breakpoint variants, overflow verification and site-wide content audit) and brought `skill/scripts/text-style-mirror.js` into the repository.
+
 ## 2.10.3 — 2026-12-23
 
 - Removed implicit site binding. Tools that need a site take `siteId` per call, so several sites can be handled in one session.

@@ -4,8 +4,8 @@ An MCP server for the Wix Studio editor. It connects to a browser you are alread
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org)
-[![Version](https://img.shields.io/badge/version-2.10.3-blue.svg)](CHANGELOG.md)
-[![Tools](https://img.shields.io/badge/tools-151-informational.svg)](skill/references/tool-catalog.md)
+[![Version](https://img.shields.io/badge/version-2.10.4-blue.svg)](CHANGELOG.md)
+[![Tools](https://img.shields.io/badge/tools-152-informational.svg)](skill/references/tool-catalog.md)
 
 [![WIX Studio MCP](docs/preview.png)](https://dae2321.github.io/WIX-Studio-MCP/)
 
@@ -191,7 +191,7 @@ Page and component deletion require `confirm=true`.
 
 ## Tools
 
-The server registers 151 tools. Run `node mcp/cli.mjs list` to see them in the installed package, or `node mcp/cli.mjs schema <tool>` for parameters.
+The server registers 152 tools. Run `node mcp/cli.mjs list` to see them in the installed package, or `node mcp/cli.mjs schema <tool>` for parameters.
 
 | Area | Tools |
 |---|---|
@@ -202,14 +202,14 @@ The server registers 151 tools. Run `node mcp/cli.mjs list` to see them in the i
 | Layout and breakpoints | 8 |
 | Styles, theme and menu | 11 |
 | Code and `global.css` | 16 |
-| Audit, measurement and baselines | 12 |
+| Audit, measurement and baselines | 13 |
 | Save, rollback and publish | 6 |
 | Screenshots and UI actions | 12 |
 | Official channel and auth | 5 |
 | CMS | 10 |
 | Content pipeline and native batch | 24 |
 | Escape hatch (`wix_eval`) | 1 |
-| **Total** | **151** |
+| **Total** | **152** |
 
 The full catalog with per-tool notes and channel markers is in [skill/references/tool-catalog.md](skill/references/tool-catalog.md). The tool matrix and hard rules are in [skill/SKILL.md](skill/SKILL.md).
 

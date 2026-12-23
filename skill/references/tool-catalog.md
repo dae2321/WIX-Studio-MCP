@@ -1,4 +1,4 @@
-# 工具目录（全部 151 个）
+# 工具目录（全部 152 个）
 
 这份目录是 `node mcp/cli.mjs list` 的完整镜像，按领域分组。用 `node cli.mjs schema <工具名>` 看参数。
 工具的实际可用性由**通道**决定：`wix_browser_status` 返回 `channel:"workbuddy-iab"` 时，宿主浏览器由 `mcp__browser__*` 操作，MCP 侧只能用标为「离线/官方 HTTP」的工具以及 `wix_workbuddy_iab` / `wix_iab_snapshot` / `wix_iab_actions`；依赖 `ds` 的工具（布局、样式、代码、截图等）需要 Edge/CDP 或豆包桥。
@@ -127,6 +127,7 @@
 |---|---|---|
 | `wix_sections_audit` | 只读：全页区块体检（id/序号/尺寸/hidden/留白/文字重叠）；画布宽度不同读数不同，量前先 wix_set_canvas | 只读·可并发 |
 | `wix_page_audit` | 只读检查：溢出、文字重叠、图片、链接、断点重复网格、缺失文案 | 只读·可并发 |
+| `wix_overflow_audit` | 只读：当前断点逐区块检查子组件出屏/内部横向溢出与页面横向滚动（不依赖截图，三档断点各跑一次） | 只读·可并发 |
 | `wix_diagnose_layout` | 只读：检查真实重叠的文本组件、负外边距、溢出容器 | 只读·可并发 |
 | `wix_measure` | 只读：一次量测多组件的视口/父容器坐标与关键计算样式（字号/行高/颜色/背景/圆角/内边距） | 只读·可并发 |
 | `wix_page_snapshot` | 备份当前页组件数据与各断点布局到本地（供人工比对） | 只读·可并发 |

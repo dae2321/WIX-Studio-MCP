@@ -417,7 +417,7 @@ const server = new McpServer({ name: "wix-studio-mcp", version: VERSION },{instr
 // 页面端有 WORKERS 个 worker 并发执行，所以多个 CLI 进程 / 多个 MCP 请求可以同时读。
 // 准确度优先：写工具（改文字/结构/保存/发布/回滚…）一律不放行，仍走串行队列 + 跨进程锁，
 // 避免两个写请求同时改同一页互相覆盖。wix_eval 可写可读，默认串行；调用方传 parallel:true 才放行。
-const INAPP_READONLY_TOOLS=/^wix_(status|list_pages|get_page|page_structure|list_components|get_component|get_component_style|get_responsive_layout|get_breakpoint_layout|get_breakpoint_style|get_theme|get_menu|diagnose_layout|list_sections|list_code|read_code|code_search|code_lint|css_get|css_diff|css_impact|css_plan|css_block_list|sections_audit|rich_text_gap|measure|page_snapshot|page_audit|text_edit_check|validate_rich_text|environment_probe|ui_list_hooks|ui_panel_state|browser_status|browser_capabilities|sites|auth_status|official_tools|cms_list_collections|cms_get_collection|cms_query_items|cms_binding_audit|draft_check|project_review|workflow_plan|find_images|component_map|baseline_diff|code_backup|checkpoint)$/;
+const INAPP_READONLY_TOOLS=/^wix_(status|list_pages|get_page|page_structure|list_components|get_component|get_component_style|get_responsive_layout|get_breakpoint_layout|get_breakpoint_style|get_theme|get_menu|diagnose_layout|list_sections|list_code|read_code|code_search|code_lint|css_get|css_diff|css_impact|css_plan|css_block_list|sections_audit|overflow_audit|rich_text_gap|measure|page_snapshot|page_audit|text_edit_check|validate_rich_text|environment_probe|ui_list_hooks|ui_panel_state|browser_status|browser_capabilities|sites|auth_status|official_tools|cms_list_collections|cms_get_collection|cms_query_items|cms_binding_audit|draft_check|project_review|workflow_plan|find_images|component_map|baseline_diff|code_backup|checkpoint)$/;
 import {offlineTool,useHostRoute,reviewNative,reviewSchema} from './lib/responsive-review.mjs';
 const inappParallel=async(name,a)=>{
  // Host-routed and offline calls should never launch the independent bridge or queue for a browser lock.
@@ -2680,6 +2680,71 @@ server.tool(
         res.canvasWarning = "当前画布 " + res.canvasWidth + "，与基准 1485 不一致：区块高度用 spx 缩放，" +
           "这次的读数不能和历史基线直接比较。需要可比读数请先 wix_set_canvas({canvasWidth:1485})。";
       }
+      return ok(res);
+    } catch (e) { return fail(e); }
+  }
+);
+
+server.tool(
+  "wix_overflow_audit",
+  "只读：当前画布断点下的溢出体检。逐区块检查直接子组件是否出屏（left<-tolerance 或 right>canvasWidth+tolerance）或内部横向溢出（scrollWidth>clientWidth+tolerance），并报告页面级横向滚动与每个区块高度。改完内容、页脚、表单或响应式后，在 desktop/tablet/mobile 三档分别跑一次；不依赖截图，编辑器内置浏览器里截图超时也能用。",
+  { tolerance: z.number().min(0).max(20).optional().describe("容差像素，默认 2") },
+  async ({ tolerance }) => {
+    try {
+      const tol = typeof tolerance === "number" ? tolerance : 2;
+      const res = await dsEval(`
+        const tol = ${JSON.stringify(tol)};
+        const pageId = __curPage();
+        const pageRef = ds.pages.getReference(pageId);
+        const kids = ds.components.getChildren(pageRef) || [];
+        const sections = [];
+        for (const k of kids) {
+          let t = '';
+          try { t = ds.components.getType(k); } catch (e) { }
+          if (/Section/i.test(t)) sections.push(k);
+        }
+        const iw = window.innerWidth;
+        const issues = [];
+        const rows = [];
+        for (const sec of sections) {
+          const secEl = document.getElementById(sec.id);
+          if (!secEl) { issues.push({ type: "missing-section-dom", sectionId: sec.id }); continue; }
+          const sr = secEl.getBoundingClientRect();
+          let childCount = 0;
+          const children = [...secEl.querySelectorAll('[id^="comp-"]')].filter(
+            e => e.id !== sec.id && e.parentElement && e.parentElement.closest('[id^="comp-"]') === secEl
+          );
+          for (const el of children) {
+            childCount++;
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 && r.height === 0) continue;
+            const cs = getComputedStyle(el);
+            if (cs.display === "none" || cs.visibility === "hidden") continue;
+            const text = String(el.innerText || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 48);
+            if (r.left < -tol || r.right > iw + tol) {
+              issues.push({ type: "offscreen", sectionId: sec.id, id: el.id, left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width), canvasWidth: iw, tolerance: tol, text });
+            }
+            if (el.scrollWidth > el.clientWidth + tol) {
+              issues.push({ type: "horizontal-overflow", sectionId: sec.id, id: el.id, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, tolerance: tol, text });
+            }
+          }
+          rows.push({ sectionId: sec.id, height: Math.round(sr.height), childCount });
+        }
+        const doc = document.documentElement;
+        const pageOverflow = doc.scrollWidth > iw + tol;
+        return {
+          pageId,
+          canvasWidth: iw,
+          documentHeight: doc.scrollHeight,
+          documentScrollWidth: doc.scrollWidth,
+          pageOverflow,
+          clean: issues.length === 0 && !pageOverflow,
+          issueCount: issues.length,
+          sectionCount: rows.length,
+          sections: rows,
+          issues: issues.slice(0, 80)
+        };
+      `);
       return ok(res);
     } catch (e) { return fail(e); }
   }

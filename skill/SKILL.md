@@ -24,11 +24,13 @@ description: Use for Wix Studio editing, responsive layouts, native text and gal
 2. 图片和图注配对后移动，先试一组并复核手机和平板，避免把桌面三栏压在窄屏。移动端用可变高度和按内容换行。保留原生图片焦点和可替换性。首屏内容立即可读，下方按可见区域触发，避免动画叠加或布局跳动。
 3. 只读可批量，写入按顺序。重复改文案或三栏图集时使用 `wix_native_batch`，见 [可恢复的原生编辑批次](references/native-batch.md)。中断后重读现场，跳过已完成项，保留用户的新改动。直接写入须使用相应工具的备份和确认标记，不能假定有撤销记录。
 4. 内置浏览器模式下按通道选择宿主工具。Edge 上使用 `wix_native_select` 定位元素，三图手机网格优先用 `wix_gallery_reflow` 预检与操作。每类修改过的文字都用 `wix_edit_roundtrip` 实际进入和退出原生编辑两次。选中、打开编辑器和退出三种状态核对正文、相邻图片和上级尺寸。没有直连时使用宿主矩形和文字对照。详见 [原生面板操作与回读](references/native-batch.md)。
-5. 分开查编辑器和预览。先测窄屏、断点两侧和桌面，进入 Wix 预览后用 `wix_preview_review` 滚动检查，抽看真实截图中的对比度、主体、图片边缘和留白。核对预览窗口实际大小。退出预览后以 `wix_draft_check` 建立布局与内容检查点，再用 `wix_save_verify` 核实云端状态和重开结果。交付时区分草稿、预览、已发布和未验证项。
+5. 分开查编辑器和预览。先测窄屏、断点两侧和桌面，进入 Wix 预览后用 `wix_preview_review` 滚动检查，抽看真实截图中的对比度、主体、图片边缘和留白。核对预览窗口实际大小。退出预览后以 `wix_draft_check` 建立布局与内容检查点，再用 `wix_save_verify` 核实云端状态和重开结果。三档断点还可用 `wix_overflow_audit` 逐区块检查子组件出屏与内部横向溢出（不依赖截图）。交付时区分草稿、预览、已发布和未验证项。
+6. 豆包内置浏览器桥批量搭建时，组件 add 后要 `await ds.waitForChangesAppliedAsync()` 再 `sleep(160)`；站内按钮用 `PageLink`，邮箱用 `ExternalLink` + `mailto:`（`EmailLink` 会渲染成 `mailto:undefined`）；断点变体每页独立且写入前先 `unpin`。完整配方与踩坑表见 [豆包桥搭建与验收配方](references/bridge-recipes.md)。
 
 ## 按需参考
 
-- **完整工具目录**（151 个工具按领域分组、含通道标记）见 [工具目录](references/tool-catalog.md)；`node cli.mjs schema <工具名>` 看参数。
+- **完整工具目录**（152 个工具按领域分组、含通道标记）见 [工具目录](references/tool-catalog.md)；`node cli.mjs schema <工具名>` 看参数。CLI 支持 `call wix_eval script.js --out result.json`（脚本文件自动包成 `{code}`，长输出落盘）与 stdin 传参。
+- **豆包桥模式配方**（组件挂载等待、文字样式双写、按钮链接、断点写入、溢出验收与全站内容审计）见 [桥模式配方](references/bridge-recipes.md)。
 - 布局、样式冲突及旧站兼容见 [布局和样式](references/layout-and-style.md) 和 [兼容备忘](references/compat-cheatsheet.md)。
 - 组件复制、数据集、工作流、媒体和回退见 [生产操作](references/production.md)。
 - 后台、官方 MCP、Velo 和权限见 [接口目录](references/studio-tools.md)、[官方 MCP](references/official-mcp.md)、[IDE](references/wix-ide.md) 和 [操作边界](references/safety.md)。

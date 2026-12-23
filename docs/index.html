@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WIX Studio MCP — programmatic control over the Wix Studio editor</title>
-<meta name="description" content="An open-source MCP server with 151 tools for Wix Studio: pages, sections, components, responsive layout, breakpoints, CSS and Velo, driven through the editor's internal documentServices API over CDP or an in-app browser bridge.">
+<meta name="description" content="An open-source MCP server with 152 tools for Wix Studio: pages, sections, components, responsive layout, breakpoints, CSS and Velo, driven through the editor's internal documentServices API over CDP or an in-app browser bridge.">
 <meta name="keywords" content="wix studio, mcp, model context protocol, claude, ai agent, wix automation, wix api, claude code, cursor, cdp, workbuddy, doubao">
 <meta name="author" content="dae2321">
 <link rel="canonical" href="https://dae2321.github.io/WIX-Studio-MCP/">
@@ -15,11 +15,11 @@
   "name": "WIX Studio MCP",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Windows, macOS, Linux",
-  "description": "An MCP server with 151 tools that read and write Wix Studio pages, sections, responsive layout, breakpoints, CSS and Velo through the editor's internal documentServices API over CDP or an in-app browser bridge.",
+  "description": "An MCP server with 152 tools that read and write Wix Studio pages, sections, responsive layout, breakpoints, CSS and Velo through the editor's internal documentServices API over CDP or an in-app browser bridge.",
   "url": "https://dae2321.github.io/WIX-Studio-MCP/",
   "codeRepository": "https://github.com/dae2321/WIX-Studio-MCP",
   "license": "https://opensource.org/licenses/MIT",
-  "softwareVersion": "2.10.3",
+  "softwareVersion": "2.10.4",
   "programmingLanguage": "JavaScript",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "keywords": "wix studio, model context protocol, mcp server, ai agent, claude, cursor, wix automation, chrome devtools protocol, workbuddy, doubao"
@@ -27,15 +27,15 @@
 </script>
 <meta property="og:type" content="website">
 <meta property="og:title" content="WIX Studio MCP — programmatic control over the Wix Studio editor">
-<meta property="og:description" content="151 MCP tools for Wix Studio pages, layout, breakpoints, CSS and Velo. Uses the editor's internal documentServices API over CDP or an in-app browser bridge. MIT, open source.">
+<meta property="og:description" content="152 MCP tools for Wix Studio pages, layout, breakpoints, CSS and Velo. Uses the editor's internal documentServices API over CDP or an in-app browser bridge. MIT, open source.">
 <meta property="og:url" content="https://dae2321.github.io/WIX-Studio-MCP/">
 <meta property="og:image" content="https://dae2321.github.io/WIX-Studio-MCP/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:site_name" content="WIX Studio MCP">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="WIX Studio MCP — 151 tools for the Wix Studio editor">
-<meta name="twitter:description" content="151 MCP tools for Wix Studio pages, layout, breakpoints, CSS and Velo, through the editor's internal API. Open source, MIT.">
+<meta name="twitter:title" content="WIX Studio MCP — 152 tools for the Wix Studio editor">
+<meta name="twitter:description" content="152 MCP tools for Wix Studio pages, layout, breakpoints, CSS and Velo, through the editor's internal API. Open source, MIT.">
 <meta name="twitter:image" content="https://dae2321.github.io/WIX-Studio-MCP/og.png">
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23111'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='19' font-weight='700' fill='%23fff' text-anchor='middle'%3EW%3C/text%3E%3C/svg%3E">
@@ -266,7 +266,7 @@ html.js .rise.in{opacity:1;transform:none;transition:opacity .45s ease,transform
     <p class="kicker">Open-source MCP server &middot; MIT &middot; Node&nbsp;18+</p>
     <h1>Your Wix Studio editor, <em>as an API</em>.</h1>
     <p class="lede">
-      151 MCP tools that read and write real pages, sections, components,
+      152 MCP tools that read and write real pages, sections, components,
       responsive layout, breakpoints, CSS and Velo. The server connects to a
       browser you are already signed in to and calls the editor's internal
       <b>documentServices</b> API &mdash; the same calls the Studio UI makes when
@@ -275,9 +275,9 @@ html.js .rise.in{opacity:1;transform:none;transition:opacity .45s ease,transform
     </p>
 
     <div class="facts">
-      <div class="fact"><strong>151</strong><span>MCP tools</span></div>
+      <div class="fact"><strong>152</strong><span>MCP tools</span></div>
       <div class="fact"><strong>3</strong><span>Browser channels</span></div>
-      <div class="fact"><strong>2.10.3</strong><span>Version</span></div>
+      <div class="fact"><strong>2.10.4</strong><span>Version</span></div>
       <div class="fact"><strong>MIT</strong><span>License</span></div>
     </div>
 
@@ -285,13 +285,13 @@ html.js .rise.in{opacity:1;transform:none;transition:opacity .45s ease,transform
       <div class="term-bar"><span>Terminal &mdash; real output</span><em>mcp/</em></div>
 <pre class="term-body"><span class="p">$</span> <span class="c">node cli.mjs list</span>
 <span class="m">{</span>
-  <span class="k">"count"</span><span class="m">:</span> <span class="s">151</span><span class="m">,</span>
+  <span class="k">"count"</span><span class="m">:</span> <span class="s">152</span><span class="m">,</span>
   <span class="k">"tools"</span><span class="m">:</span> <span class="m">[</span> <span class="s">"wix_status"</span><span class="m">,</span> <span class="s">"wix_list_pages"</span><span class="m">,</span> <span class="s">"wix_update_responsive_layout"</span><span class="m">,</span> <span class="cm">…</span> <span class="m">]</span>
 <span class="m">}</span>
 
 <span class="p">$</span> <span class="c">wix_browser_status</span>
 <span class="m">{</span>
-  <span class="k">"version"</span><span class="m">:</span> <span class="s">"2.10.3"</span><span class="m">,</span>
+  <span class="k">"version"</span><span class="m">:</span> <span class="s">"2.10.4"</span><span class="m">,</span>
   <span class="k">"agent"</span><span class="m">:</span> <span class="s">"generic"</span><span class="m">,</span>
   <span class="k">"mode"</span><span class="m">:</span> <span class="s">"edge"</span><span class="m">,</span>
   <span class="k">"channel"</span><span class="m">:</span> <span class="s">"cdp"</span><span class="m">,</span>
@@ -360,7 +360,7 @@ html.js .rise.in{opacity:1;transform:none;transition:opacity .45s ease,transform
         <li>
           <div>
             <b>Your MCP client</b>
-            <p>Trae, Claude Desktop, Cursor, WorkBuddy, or any stdio MCP client. 151 tools appear under one server.</p>
+            <p>Trae, Claude Desktop, Cursor, WorkBuddy, or any stdio MCP client. 152 tools appear under one server.</p>
           </div>
         </li>
       </ol>
@@ -371,7 +371,7 @@ html.js .rise.in{opacity:1;transform:none;transition:opacity .45s ease,transform
   <section class="sec wrap" id="tools">
     <div class="sec-n rise">03</div>
     <div class="sec-b rise">
-      <h2>151 tools, by area</h2>
+      <h2>152 tools, by area</h2>
       <p class="sub">
         Counted from <code>node cli.mjs list</code>. The full catalog with channel
         markers is in <code>skill/references/tool-catalog.md</code>.
@@ -388,7 +388,7 @@ html.js .rise.in{opacity:1;transform:none;transition:opacity .45s ease,transform
           <tr><td class="nm">Layout &amp; breakpoints</td><td class="ns">responsiveLayout, scopedLayouts</td><td class="num">8</td></tr>
           <tr><td class="nm">Styles, theme &amp; menu</td><td class="ns">style, $st-css, theme</td><td class="num">11</td></tr>
           <tr><td class="nm">Code &amp; global.css</td><td class="ns">wixCode, css blocks</td><td class="num">16</td></tr>
-          <tr><td class="nm">Audit &amp; measurement</td><td class="ns">audit, baseline, measure</td><td class="num">12</td></tr>
+          <tr><td class="nm">Audit &amp; measurement</td><td class="ns">audit, baseline, measure</td><td class="num">13</td></tr>
           <tr><td class="nm">Save, rollback &amp; publish</td><td class="ns">save, publish, restore</td><td class="num">6</td></tr>
           <tr><td class="nm">Screenshots &amp; UI actions</td><td class="ns">ui hooks, panels</td><td class="num">12</td></tr>
           <tr><td class="nm">Official channel</td><td class="ns">auth, official_call</td><td class="num">5</td></tr>
@@ -397,7 +397,7 @@ html.js .rise.in{opacity:1;transform:none;transition:opacity .45s ease,transform
           <tr><td class="nm">Escape hatch</td><td class="ns">wix_eval</td><td class="num">1</td></tr>
         </tbody>
         <tfoot>
-          <tr><td>Total</td><td class="ns">counted from <code>cli.mjs list</code></td><td class="num">151</td></tr>
+          <tr><td>Total</td><td class="ns">counted from <code>cli.mjs list</code></td><td class="num">152</td></tr>
         </tfoot>
       </table>
     </div>
@@ -556,7 +556,7 @@ npm install</code>
 <footer class="wrap foot">
   <div class="foot-l">
     <a class="brand" href="#top"><i></i><b>WIX&#8209;STUDIO</b><span>MCP</span></a>
-    <p>MIT licensed &middot; 151 tools &middot; v2.10.3 &middot; Node &ge;18</p>
+    <p>MIT licensed &middot; 152 tools &middot; v2.10.4 &middot; Node &ge;18</p>
   </div>
   <div class="foot-r">
     <a href="https://github.com/dae2321/WIX-Studio-MCP" target="_blank" rel="noopener">Repository</a>

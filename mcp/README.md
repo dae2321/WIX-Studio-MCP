@@ -1,6 +1,6 @@
 # wix-studio-mcp
 
-MCP server for the Wix Studio editor. It connects to a browser you are already signed in to and drives the editor's internal `documentServices` API: pages, sections, components, responsive layout, breakpoints, CSS and Velo code. 151 tools. The official Wix MCP is aggregated into the same process.
+MCP server for the Wix Studio editor. It connects to a browser you are already signed in to and drives the editor's internal `documentServices` API: pages, sections, components, responsive layout, breakpoints, CSS and Velo code. 152 tools. The official Wix MCP is aggregated into the same process.
 
 Full documentation, configuration and field notes: [github.com/dae2321/WIX-Studio-MCP](https://github.com/dae2321/WIX-Studio-MCP#readme)
 
