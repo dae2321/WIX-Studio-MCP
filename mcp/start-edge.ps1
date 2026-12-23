@@ -1,4 +1,4 @@
-# Start Edge with CDP debugging for wix-studio-mcp (dedicated profile, logged in).
+﻿# Start Edge with CDP debugging for wix-studio-mcp (dedicated profile, logged in).
 $ErrorActionPreference = "Stop"
 
 $edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"

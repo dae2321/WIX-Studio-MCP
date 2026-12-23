@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { patchInlineTextStyle, readInlineTextStyle } from '../lib/inline-style.mjs';
+import { patchInlineTextStyle, readInlineTextStyle, textStylePropsFromHtml } from '../lib/inline-style.mjs';
 
 const RICH = '<h2 class="font_2" style="font-size:32px; line-height:1.12em"><span style="color:#122d47; font-family:arial,sans-serif; font-size:32px; font-weight:700">The Problem</span></h2>';
 
@@ -51,4 +51,28 @@ test('未映射的属性（如布局类）不写进文字 HTML', () => {
   const r = patchInlineTextStyle(RICH, { backgroundColor: '#fff', display: 'flex' });
   assert.equal(r.changed, false);
   assert.equal(r.html, RICH);
+});
+
+// 2026-12-23：组件级 style 镜像（防止编辑器白名单重写 html 后样式丢失）
+test('内联 font 简写解析成组件级 style props', () => {
+  const o = textStylePropsFromHtml('<h2 style="font:700 clamp(25px,3.3vw,30px)/1.21 Georgia,serif;color:#222;text-align:center">Title</h2>');
+  assert.deepEqual(o, {
+    fontSize: 'clamp(25px,3.3vw,30px)', lineHeight: '1.21em', fontFamily: 'Georgia,serif',
+    fontWeight: '700', color: '#222', textAlign: 'center'
+  });
+});
+
+test('逐项声明的 kebab 属性也能镜像，无单位 line-height 补 em', () => {
+  const o = textStylePropsFromHtml('<p style="font-size:12px;line-height:1.5;font-family:Arial,sans-serif;font-weight:bold;letter-spacing:2px;text-transform:uppercase;color:#a13b43">x</p>');
+  assert.deepEqual(o, {
+    fontSize: '12px', lineHeight: '1.5em', fontFamily: 'Arial,sans-serif',
+    fontWeight: '700', color: '#a13b43', letterSpacing: '2px', textTransform: 'uppercase'
+  });
+});
+
+test('无字号 / 卡片组 / 纯文本不镜像', () => {
+  assert.deepEqual(textStylePropsFromHtml('<p style="margin:0"><a href="#">link</a></p>'), {});
+  assert.deepEqual(textStylePropsFromHtml('<div style="border:1px solid #ccc">card</div>'), {});
+  assert.deepEqual(textStylePropsFromHtml('<p>plain</p>'), {});
+  assert.deepEqual(textStylePropsFromHtml('<p style="font-size:16px;color:#222"><img src="x"></p>'), {});
 });

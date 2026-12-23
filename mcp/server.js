@@ -56,7 +56,7 @@ import { withRetry } from "./lib/retry.mjs";
 import { ok, fail, wrapTools } from "./lib/respond.mjs";
 import { lineDiff, frameOffset, CSS_READ_BODY } from "./lib/wix-helpers.mjs";
 import { registerOfficial } from "./lib/official.mjs";
-import { patchInlineTextStyle, readInlineTextStyle } from "./lib/inline-style.mjs";
+import { patchInlineTextStyle, readInlineTextStyle, textStylePropsFromHtml } from "./lib/inline-style.mjs";
 import { normalizeEvalCode } from "./lib/eval-code.mjs";
 
 const cfg = readJson(CONFIG_FILE, {});
@@ -915,6 +915,9 @@ server.tool(
   async ({ componentId, html, nativeLimitation }) => {
     try {
       checkTextWrites([{componentId,html}],nativeLimitation);
+      // 2.6.0：文字样式必须双写——把 html 首块级标签的内联样式镜像进组件级 style。
+      // 用户之后在编辑器里进一次「编辑文字」，Wix 会按白名单重写 html（font:/color/margin 被洗），只有组件级这份能兜住。
+      const mirror = textStylePropsFromHtml(html);
       const res = await dsEval(`
         const ref = await __ref(${JSON.stringify(componentId)});
         const data = ds.components.data.get(ref);
@@ -926,7 +929,20 @@ server.tool(
         ds.components.data.update(ref, next);
         await ds.waitForChangesAppliedAsync();
         const after = ds.components.data.get(ref);
-        return { id: ref.id, text: after.text || (after.richText && after.richText.text) };`);
+        const mirror = ${JSON.stringify(mirror)};
+        let mirrored = null;
+        if (Object.keys(mirror).length) {
+          try {
+            const st = ds.components.style.get(ref);
+            const stNext = JSON.parse(JSON.stringify(st));
+            stNext.style = stNext.style || {};
+            stNext.style.properties = { ...(stNext.style.properties || {}), ...mirror };
+            ds.components.style.update(ref, stNext);
+            await ds.waitForChangesAppliedAsync();
+            mirrored = mirror;
+          } catch (e) { mirrored = { error: String((e && e.message) || e).slice(0, 120) }; }
+        }
+        return { id: ref.id, text: after.text || (after.richText && after.richText.text), mirrored };`);
       return ok(res);
     } catch (e) { return fail(e); }
   }
@@ -941,10 +957,15 @@ server.tool(
   async ({ items, nativeLimitation }) => {
     try {
       checkTextWrites(items,nativeLimitation);
+      // 2.6.0：同 wix_set_text，逐条把内联样式镜像进组件级 style
+      const mirrors = items.map((it) => textStylePropsFromHtml(it.html));
       const res = await dsEval(`
         const items = ${JSON.stringify(items)};
+        const mirrors = ${JSON.stringify(mirrors)};
         const results = [];
-        for (const it of items) {
+        for (let i = 0; i < items.length; i++) {
+          const it = items[i];
+          const mirror = mirrors[i] || {};
           try {
             const ref = await __ref(it.componentId);
             const data = ds.components.data.get(ref);
@@ -954,7 +975,18 @@ server.tool(
               next.richText = { ...data.richText, text: it.html };
             }
             ds.components.data.update(ref, next);
-            results.push({ id: it.componentId, ok: true });
+            let mirrored = null;
+            if (Object.keys(mirror).length) {
+              try {
+                const st = ds.components.style.get(ref);
+                const stNext = JSON.parse(JSON.stringify(st));
+                stNext.style = stNext.style || {};
+                stNext.style.properties = { ...(stNext.style.properties || {}), ...mirror };
+                ds.components.style.update(ref, stNext);
+                mirrored = mirror;
+              } catch (e) { mirrored = { error: String((e && e.message) || e).slice(0, 120) }; }
+            }
+            results.push({ id: it.componentId, ok: true, mirrored });
           } catch (e) {
             results.push({ id: it.componentId, ok: false, error: e.message });
           }

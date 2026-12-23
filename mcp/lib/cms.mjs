@@ -6,13 +6,7 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 
 export function client(official,siteId){
-  return async function api(endpoint,doc,body){
-    const res=await official.officialCall('CallWixSiteAPI',{
-      siteId,method:body?'POST':'GET',url:'https://www.wixapis.com/wix-data/v2/'+endpoint,
-      reason:'Inspect and maintain the selected Wix CMS collection',
-      sourceDocUrl:'https://dev.wix.com/docs/api-reference/business-solutions/cms/'+doc,
-      ...(body?{body}:{})
-    });
+  function parse(res){
     const raw=res.content.filter(c=>c.type==='text').map(c=>c.text).join('\n');
     if(raw.includes('WDE0110')&&/failed|error/i.test(raw.slice(0,100)))throw Error('WDE0110: 请先在目标站点安装 Wix CMS');
     if(!res.isError){
@@ -29,25 +23,68 @@ export function client(official,siteId){
     const err=Error('Wix CMS response invalid: '+(wde||status)+(wde?'':' '+raw.replace(/\s+/g,' ').slice(0,160)));
     err.code=wde||status;err.sortUnsupported=/WDE0080|Invalid sorting field/i.test(raw);
     throw err;
+  }
+  async function api(endpoint,doc,body){
+    const res=await official.officialCall('CallWixSiteAPI',{
+      siteId,method:body?'POST':'GET',url:'https://www.wixapis.com/wix-data/v2/'+endpoint,
+      reason:'Inspect and maintain the selected Wix CMS collection',
+      sourceDocUrl:'https://dev.wix.com/docs/api-reference/business-solutions/cms/'+doc,
+      ...(body?{body}:{})
+    });
+    return parse(res);
+  }
+  // 一次 CallWixSiteAPI 并行执行多条独立查询（官方 requests 最多 10 条），返回同序结果；单条失败只影响该条。
+  api.batch=async(endpoint,doc,bodies)=>{
+    if(!Array.isArray(bodies)||bodies.length<2||bodies.length>10)throw Error('批量查询需要 2–10 条');
+    const res=await official.officialCall('CallWixSiteAPI',{
+      siteId,reason:'Inspect and maintain the selected Wix CMS collection',
+      sourceDocUrl:'https://dev.wix.com/docs/api-reference/business-solutions/cms/'+doc,
+      requests:bodies.map(body=>({method:'POST',url:'https://www.wixapis.com/wix-data/v2/'+endpoint,body}))
+    });
+    const raw=res.content.filter(c=>c.type==='text').map(c=>c.text).join('\n');
+    if(res.isError)throw Error('Wix CMS batch invalid: '+raw.replace(/\s+/g,' ').slice(0,160));
+    let j;try{j=JSON.parse(raw)}catch{throw Error('Wix CMS batch invalid: 无法解析响应')}
+    if(!j||!Array.isArray(j.results)||j.results.length!==bodies.length)throw Error('Wix CMS batch invalid: 结果数量不符');
+    return j.results.map(r=>{
+      if(r?.ok===true&&r.data&&typeof r.data==='object')return r.data;
+      const msg=String(r?.error||'');const err=Error('Wix CMS API error: '+JSON.stringify(r?.status||msg).slice(0,200));
+      err.sortUnsupported=/WDE0080|Invalid sorting field/i.test(msg);throw err;
+    });
   };
+  return api;
 }
 // 有些集合（如 Members/PublicData、Members/FullData）拒绝按 _id 排序（WDE0080）。
 // 记下这些集合，之后直接走默认顺序，避免每次请求都先吃一次 400。
-const noIdSort=new Set();
-export async function scan(api,id,max=2000){
-  const rows=[],seen=new Set();
-  let total;
+// 记忆跨进程持久化：MCP 每次调用都可能换进程，内存 Set 保不住，所以在 .state 里落一条。
+const SORT_MEMORY='cms-no-id-sort.json';
+function sortMemory(state){
+  if(!state)return {has:()=>false,add:()=>{},clear:()=>{}};
+  const file=path.join(state,SORT_MEMORY);
+  const read=()=>{try{const j=JSON.parse(fs.readFileSync(file,'utf8'));return new Map((j.entries||[]).map(([k,v])=>[k,v]))}catch{return new Map()}};
+  const cache=read();
+  const save=()=>{try{fs.mkdirSync(state,{recursive:true});fs.writeFileSync(file,JSON.stringify({entries:[...cache]}))}catch{}};
+  return {
+    has:id=>cache.has(id),
+    add:id=>{cache.set(id,new Date().toISOString());save()},
+    clear:id=>{if(cache.delete(id))save()}
+  };
+}
+export async function scan(api,id,max=2000,state){
+  const memory=sortMemory(state),rows=[],seen=new Set();
+  const page=(offset,limit,sorted)=>api('items/query','data-items/query-data-items',{dataCollectionId:id,query:{paging:{offset,limit},...(sorted?{sort:[{fieldName:'_id',order:'ASC'}]}:{})},returnTotalCount:true});
+  let sorted=!memory.has(id),total,limit=100;
   for(;;){
-    const offset=rows.length,limit=Math.min(100,max-offset);
+    const offset=rows.length;
+    if(offset>=max)throw Error('超过扫描上限，停止写入。请提高 maxItems');
+    limit=Math.min(limit,max-offset);
     if(limit<=0)throw Error('超过扫描上限，停止写入。请提高 maxItems');
-    const query=noIdSort.has(id)?{paging:{offset,limit}}:{paging:{offset,limit},sort:[{fieldName:'_id',order:'ASC'}]};
     let r;
     try{
-      r=await api('items/query','data-items/query-data-items',{dataCollectionId:id,query,returnTotalCount:true});
+      r=await page(offset,limit,sorted);
     }catch(e){
-      if(e.sortUnsupported&&!noIdSort.has(id)){
-        noIdSort.add(id);
-        r=await api('items/query','data-items/query-data-items',{dataCollectionId:id,query:{paging:{offset,limit}},returnTotalCount:true});
+      if(sorted&&e.sortUnsupported){
+        sorted=false;memory.add(id);
+        r=await page(offset,limit,false);
       }else throw e;
     }
     if(!Array.isArray(r.dataItems))throw Error('CMS 未返回 dataItems');
@@ -64,10 +101,40 @@ export async function scan(api,id,max=2000){
       if(rows.length===total)return rows;
       if(rows.length>total)throw Error('CMS 分页提前结束');
       if(!r.dataItems.length)throw Error('CMS 分页提前结束');
+      // 剩余量还够时一次并行取多页（官方 requests 最多 10 条），大集合按 100/页仍是 1 次往返。
+      const remain=total-rows.length,want=Math.min(10,Math.ceil(remain/limit));
+      if(want>1&&typeof api.batch==='function'&&total<=max){
+        const bodies=[];
+        for(let k=0;k<want;k++){
+          const off=rows.length+k*limit;
+          if(off>=total)break;
+          bodies.push({dataCollectionId:id,query:{paging:{offset:off,limit:Math.min(limit,total-off)},...(sorted?{sort:[{fieldName:'_id',order:'ASC'}]}:{})},returnTotalCount:true});
+        }
+        if(bodies.length>1){
+          let rs;
+          try{rs=await api.batch('items/query','data-items/query-data-items',bodies)}
+          catch(e){
+            if(sorted&&e.sortUnsupported){sorted=false;memory.add(id);continue}
+            throw e;
+          }
+          for(const rr of rs){
+            const c2=rr.pagingMetadata?.total;
+            if(c2!==undefined&&c2!==total)throw Error('CMS 总数不稳定、缺失或超过 maxItems');
+            for(const item of rr.dataItems||[]){
+              if(!item?.id||seen.has(item.id)||!item.data)throw Error('CMS 分页不完整或 ID 重复');
+              seen.add(item.id);rows.push(item);
+            }
+          }
+          if(rows.length>=total){
+            if(rows.length>total)throw Error('CMS 分页提前结束');
+            return rows;
+          }
+          continue;
+        }
+      }
     }else{
       // 集合不返回 total（如部分 Wix 应用集合）：以 hasNext / 空页判断结束，仍受 max 限制。
       if(!r.dataItems.length||r.pagingMetadata?.hasNext===false)return rows;
-      if(rows.length>=max)throw Error('超过扫描上限，停止写入。请提高 maxItems');
     }
   }
 }
@@ -84,9 +151,9 @@ export function compare(rows,requested){
   }
   return {missing,changed,same};
 }
-export async function insertMissing(api,args,backup){
+export async function insertMissing(api,args,backup,state){
   const {collectionId:id,items,dryRun,maxItems}=args;
-  const rows=await scan(api,id,maxItems),plan=compare(rows,items);
+  const rows=await scan(api,id,maxItems,state),plan=compare(rows,items);
   if(dryRun||!plan.missing.length)return {dryRun,plan,written:false};
   if(rows.length+plan.missing.length>maxItems)throw Error('写入后将超过核验上限');
   const backupFile=backup(rows);
@@ -95,7 +162,7 @@ export async function insertMissing(api,args,backup){
     await api('bulk/items/insert','data-items/bulk-insert-data-items',{dataCollectionId:id,dataItems:items.filter(x=>plan.missing.includes(x.id)),returnEntity:false});
   }catch{uncertain=true}
   try{
-    const after=compare(await scan(api,id,maxItems),items);
+    const after=compare(await scan(api,id,maxItems,state),items);
     return {plan,after,backupFile,uncertain,verified:plan.missing.every(k=>after.same.includes(k)),replayed:false};
   }catch{throw Error('写入状态未知，请只读回查，切勿直接重试。备份 '+backupFile)}
 }
@@ -107,11 +174,11 @@ export function registerCMS({tool,z,official,state,site}){
   const hash=z.string().regex(/^[a-f0-9]{64}$/);
   const common={...list,dryRun:z.boolean().default(true),planHash:hash.optional()};
   const change=z.object({id:z.string().min(1).max(100),fields:z.record(z.union([z.string(),z.number().finite(),z.boolean()]))}).strict();
-  const apply=a=>patch({api:api(a),scan,state},a);
+  const apply=a=>patch({api:api(a),scan:(c,id,max)=>scan(c,id,max,state),state},a);
   tool('wix_cms_patch_items','仅修改已有标量字段，按旧值附加服务端条件。预检获取 planHash 后才可执行。',{...common,changes:z.array(change).min(1).max(20)},apply);
   tool('wix_cms_restore_patch','按备份恢复局部字段，拒绝覆盖客户后续改动，默认仅预检。',{...common,restoreId:hash},apply);
   tool('wix_cms_binding_audit','只读核对页面所需记录和字段，报告缺失项及空值。',{...list,bindings:z.array(z.object({id:z.string().min(1),fields:z.array(z.string().min(1)).min(1)})).min(1).max(500)},async a=>{
-    const rows=await scan(api(a),a.collectionId,a.maxItems);
+    const rows=await scan(api(a),a.collectionId,a.maxItems,state);
     const index=new Map(rows.map(x=>[x.id,x.data]));
     const missing=[],empty=[];
     for(const b of a.bindings){
@@ -157,8 +224,8 @@ export function registerCMS({tool,z,official,state,site}){
     return {paging:{offset:a.offset,count:r.dataItems.length,total:r.pagingMetadata?.total,hasNext:r.pagingMetadata?.hasNext},items:r.dataItems.map(x=>({id:x.id,data:Object.fromEntries(a.fields.filter(k=>Object.hasOwn(x.data,k)).map(k=>[k,x.data[k]]))}))};
   });
   tool('wix_cms_backup','分页导出集合内容，保存本地 JSON，返回文件和校验值。',list,async a=>{
-    const rows=await scan(api(a),a.collectionId,a.maxItems),file=backup(a,rows);
+    const rows=await scan(api(a),a.collectionId,a.maxItems,state),file=backup(a,rows);
     return {file,count:rows.length,sha256:createHash('sha256').update(fs.readFileSync(file)).digest('hex')};
   });
-  tool('wix_cms_insert_missing','按稳定 ID 仅补缺失项，已有字段差异只报告。默认预检，实际写入前备份并回查。',{...list,items:z.array(z.object({id:z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),data:z.record(z.unknown())})).min(1).max(100),dryRun:z.boolean().default(true)},a=>insertMissing(api(a),a,rows=>backup(a,rows)));
+  tool('wix_cms_insert_missing','按稳定 ID 仅补缺失项，已有字段差异只报告。默认预检，实际写入前备份并回查。',{...list,items:z.array(z.object({id:z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),data:z.record(z.unknown())})).min(1).max(100),dryRun:z.boolean().default(true)},a=>insertMissing(api(a),a,rows=>backup(a,rows),state));
 }

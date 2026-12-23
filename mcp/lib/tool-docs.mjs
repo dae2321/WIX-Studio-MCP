@@ -57,8 +57,8 @@ const K = {
   validate_rich_text: ['L', '离线校验富文本：原生稳定性、混排、易过滤样式、空链接、固定宽度（不碰站点）', '无'],
 
   // ——— 文字 / 图片 / 链接 / 按钮 ———
-  set_text: ['W', '改该文字组件的文字/HTML（立即写入画布，未保存；不动样式/布局）', '中：写入即生效、无 Ctrl+Z；html 只允许 p/h1-h6/span/br/a 且先过 wix_validate_rich_text；文字变长可能撑高组件；写错再用 wix_set_text 改回'],
-  set_texts: ['W', '批量改多个文字组件（逐条校验后写入，部分失败会列出失败项）', '中：会改多个组件；先 wix_validate_rich_text 预检；写错逐条 wix_set_text 改回'],
+  set_text: ['W', '改该文字组件的文字/HTML，并把内联样式镜像进组件级 style（防止用户在编辑器编辑后样式被洗掉；立即写入画布，未保存）', '中：写入即生效、无 Ctrl+Z；html 只允许 p/h1-h6/span/br/a 且先过 wix_validate_rich_text；文字变长可能撑高组件；写错再用 wix_set_text 改回'],
+  set_texts: ['W', '批量改多个文字组件（逐条校验后写入，并把内联样式镜像进组件级 style；部分失败会列出失败项）', '中：会改多个组件；先 wix_validate_rich_text 预检；写错逐条 wix_set_text 改回'],
   set_image: ['W', '替换图片组件的媒体 uri，可同时设 alt/名称/宽高', '中：立刻替换画布图片(未保存)；uri 必须是 Wix 媒体库已有资源；写错用原 uri 再 set 回'],
   set_link: ['W', '设置组件链接（页面/外部 URL/邮箱/电话），适用于图片、按钮等', '低-中：只改链接目标；写错再 set_link 改回'],
   set_button: ['W', '设置按钮文字 + 链接（一次改两样）', '中：同时改文字与链接；写错再 set_button 改回'],
@@ -68,7 +68,7 @@ const K = {
   move_component: ['W', '把组件重新挂载到另一个容器（自动快照）', '中：改父子关系可能打乱布局，移后 wix_sections_audit 复核；回滚 wix_layout_restore'],
   get_component_style: ['R', '只读：组件样式与设计数据（字体/颜色/背景/圆角/CSS）', '无'],
   set_component_style: ['W', '把 properties 合并进组件样式（背景/圆角/边框/阴影/$st-css 等）', '中：样式写入不进撤销历史；写前自动快照，回滚 wix_layout_restore'],
-  set_text_style: ['W', '改文字组件样式（颜色/字号/字体/粗细/对齐/行高/字距）', '中：同上；写前快照，回滚 wix_layout_restore'],
+  set_text_style: ['W', '改文字组件样式：内联 + 组件级 style 双写（颜色/字号/字体/粗细/斜体/大写/对齐/行高/字距）——编辑器洗掉内联后仍生效', '中：同上；写前快照，回滚 wix_layout_restore'],
   set_section_background: ['W', '改区块背景（纯色/透明度/背景图）', '低-中：仅该区块；回滚 wix_layout_restore'],
   set_page_background: ['W', '改页面背景（可按 device 或全局；颜色或背景图）', '低-中：影响整页该断点；回滚 wix_layout_restore(page)'],
   set_theme_color: ['W', '改主题色板中的某个颜色 → 所有引用该色的组件一起变', '高影响：全站生效；先 wix_get_theme 查 colorId；回滚 wix_layout_restore(theme)'],
